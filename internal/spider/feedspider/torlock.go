@@ -39,7 +39,7 @@ func (t *Torlock) Crawler(ctx context.Context) ([]*types.FeedVideoBase, error) {
 
 	fd, err := fp.ParseURL(t.Url)
 	if err != nil {
-		return nil, fmt.Errorf("err:%s, err:%w", err, ErrFeedParseURL)
+		return nil, fmt.Errorf("err:%w, err:%w", err, ErrFeedParseURL)
 	}
 
 	videos := t.parseFeedItems(fd.Items)
@@ -93,7 +93,7 @@ func (t *Torlock) fetchMagnet(ctx context.Context, videos []*types.FeedVideoBase
 			// 使用 for 循环代替 goto 进行重试
 			var magnet string
 			var err error
-			for count := 0; count < 3; count++ {
+			for count := range 3 {
 				magnet, err = magnetconvert.FetchMagnetWithHTTPClient(ctx, video.Magnet, t.HTTPClientDynamic(ctx))
 				if err == nil {
 					break
@@ -135,7 +135,7 @@ func (t *Torlock) fetchMagnetDownLoad(ctx context.Context, videos []*types.FeedV
 			defer wg.Done()
 
 			// 使用 for 循环代替 goto 进行重试
-			for count := 0; count < 3; count++ {
+			for count := range 3 {
 				resp, err := t.HTTPClientDynamic(ctx).Get(v.TorrentURL)
 				if err != nil {
 					if count == 1 {

@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -26,7 +27,7 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	resp, err := t.Base.RoundTrip(req)
 	if err != nil {
 		log.WithCtx(req.Context()).Errorf("HTTP %s %s 失败: %v (耗时 %s)", req.Method, req.URL, err, time.Since(start))
-		return resp, err
+		return resp, fmt.Errorf("logging transport: %w", err)
 	}
 	log.WithCtx(req.Context()).Infow("HTTP 请求",
 		"method", req.Method,

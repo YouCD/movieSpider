@@ -47,32 +47,6 @@ func NewMovieService(cfg *MovieServiceConfig) (*MovieService, error) {
 	return &MovieService{tmdbClient: client}, nil
 }
 
-// getAria2Client 获取aria2客户端（懒加载）
-// 初始化失败时不缓存, 允许下次调用重试
-func (s *MovieService) getAria2Client() (*aria2.Aria2, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.aria2Client == nil {
-		client, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
-		if err != nil {
-			return nil, fmt.Errorf("aria2客户端初始化失败: %w", err)
-		}
-		s.aria2Client = client
-	}
-	return s.aria2Client, nil
-}
-
-// MovieResult 电影搜索结果
-type MovieResult struct {
-	ID          int32  `json:"id"`
-	Name        string `json:"name"`
-	TorrentName string `json:"torrent_name,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
-	Type        string `json:"type"`
-	Web         string `json:"web,omitempty"`
-	Magnet      string `json:"magnet,omitempty"`
-}
-
 // SearchMovie 搜索电影
 func (s *MovieService) SearchMovie(ctx context.Context, movieName string) ([]MovieResult, error) {
 	log.WithCtx(ctx).Infof("开始搜索电影: %s", movieName)
@@ -80,7 +54,7 @@ func (s *MovieService) SearchMovie(ctx context.Context, movieName string) ([]Mov
 	// 从数据库获取搜索结果
 	videos, err := model.NewMovieDB().GetFeedVideoMovieByNames(ctx, movieName)
 	if err != nil {
-		if err == model.ErrMoviesNotFound {
+		if errors.Is(err, model.ErrMoviesNotFound) {
 			// 未找到属于正常业务结果, 返回空列表而非错误
 			return nil, nil
 		}
@@ -112,7 +86,7 @@ func (s *MovieService) SearchTV(ctx context.Context, tvName string) ([]MovieResu
 	// 从数据库获取搜索结果
 	videos, err := model.NewMovieDB().GetFeedVideoTVByNames(ctx, tvName)
 	if err != nil {
-		if err == model.ErrTVNotFound {
+		if errors.Is(err, model.ErrTVNotFound) {
 			// 未找到属于正常业务结果, 返回空列表而非错误
 			return nil, nil
 		}
@@ -177,7 +151,8 @@ func (s *MovieService) DownloadVideoByID(ctx context.Context, id int32) (*Downlo
 	}
 
 	// 更新下载状态
-	if err = model.NewMovieDB().UpdateFeedVideoDownloadByID(video.ID, 1); err != nil {
+	err = model.NewMovieDB().UpdateFeedVideoDownloadByID(video.ID, 1)
+	if err != nil {
 		log.WithCtx(ctx).Errorf("更新下载状态失败: %v", err)
 	}
 
@@ -202,14 +177,14 @@ func (s *MovieService) DownloadVideoByName(ctx context.Context, name string) (*D
 
 	// 先搜索电影
 	videos, err := model.NewMovieDB().GetFeedVideoMovieByNames(ctx, name)
-	if err != nil && err != model.ErrMoviesNotFound {
+	if err != nil && !errors.Is(err, model.ErrMoviesNotFound) {
 		return nil, fmt.Errorf("查询电影数据库失败: %w", err)
 	}
 
 	// 如果没有找到电影，搜索电视剧
 	if len(videos) == 0 {
 		videos, err = model.NewMovieDB().GetFeedVideoTVByNames(ctx, name)
-		if err != nil && err != model.ErrTVNotFound {
+		if err != nil && !errors.Is(err, model.ErrTVNotFound) {
 			return nil, fmt.Errorf("查询电视剧数据库失败: %w", err)
 		}
 	}
@@ -217,7 +192,7 @@ func (s *MovieService) DownloadVideoByName(ctx context.Context, name string) (*D
 	if len(videos) == 0 {
 		return &DownloadResult{
 			Success: false,
-			Message: fmt.Sprintf("未找到视频: %s", name),
+			Message: "未找到视频: " + name,
 		}, nil
 	}
 
@@ -238,7 +213,8 @@ func (s *MovieService) DownloadVideoByName(ctx context.Context, name string) (*D
 	}
 
 	// 更新下载状态
-	if err = model.NewMovieDB().UpdateFeedVideoDownloadByID(video.ID, 1); err != nil {
+	err = model.NewMovieDB().UpdateFeedVideoDownloadByID(video.ID, 1)
+	if err != nil {
 		log.WithCtx(ctx).Errorf("更新下载状态失败: %v", err)
 	}
 
@@ -252,15 +228,20 @@ func (s *MovieService) DownloadVideoByName(ctx context.Context, name string) (*D
 }
 
 // DownloadByMagnet 通过磁力链接下载
-func (s *MovieService) DownloadByMagnet(ctx context.Context, magnet string) (*DownloadResult, error) {
+func (s *MovieService) DownloadByMagnet(ctx context.Context, magnet string) (result *DownloadResult, err error) {
 	log.WithCtx(ctx).Infof("开始通过链接下载: %s", magnet)
 
 	// 格式校验: 仅支持磁力链接与 .torrent 文件直链 (格式问题属于业务结果, 不是系统错误)
-	if err := validateDownloadURL(magnet); err != nil {
-		return &DownloadResult{
+	validateErr := validateDownloadURL(magnet)
+	if validateErr != nil {
+		// 格式校验失败属于业务结果(Success=false), 不是系统错误, 显式清空 err
+		result = &DownloadResult{
 			Success: false,
-			Message: err.Error(),
-		}, nil
+			Message: validateErr.Error(),
+		}
+		err = nil
+		//nolint:nilerr // 格式校验失败属于业务结果(Success=false), 有意不返回错误
+		return result, err
 	}
 
 	// 获取aria2客户端
@@ -318,7 +299,7 @@ func validateDownloadURL(raw string) error {
 		strings.HasSuffix(u.Path, ".torrent") {
 		return nil
 	}
-	return errors.New("不支持的链接格式: 仅支持磁力链接(magnet:?)或 .torrent 文件直链")
+	return ErrUnsupportedLinkFormat
 }
 
 // extractInfoHash 从磁力链接提取 BT info hash, 统一转为小写 hex(实现见 types.BTihFromMagnet)
@@ -376,7 +357,7 @@ func (s *MovieService) GetDownloadProgress(ctx context.Context, gid string) ([]D
 
 	// 如果指定了GID但没找到
 	if gid != "" {
-		return nil, fmt.Errorf("未找到GID为 %s 的下载任务", gid)
+		return nil, fmt.Errorf("%w: %s", ErrDownloadTaskNotFound, gid)
 	}
 
 	return results, nil
@@ -427,31 +408,17 @@ func (s *MovieService) RemoveDownloadTask(ctx context.Context, gid string, force
 
 	// 删除任务
 	if force {
-		return client.ForceRemoveTask(gid)
+		if err := client.ForceRemoveTask(gid); err != nil {
+			return fmt.Errorf("ForceRemoveTask: %w", err)
+		}
+		return nil
 	}
-	return client.RemoveTask(gid)
-}
-
-// getVideoByID 通过ID获取视频信息
-func (s *MovieService) getVideoByID(id int32) (*types.FeedVideo, error) {
-	db := model.NewMovieDB()
-	var video types.FeedVideo
-	result := db.GetDB().Where("id = ?", id).First(&video)
-	if result.Error != nil {
-		return nil, fmt.Errorf("未找到ID为 %d 的视频: %w", id, result.Error)
+	if err := client.RemoveTask(gid); err != nil {
+		return fmt.Errorf("RemoveTask: %w", err)
 	}
-	return &video, nil
+	return nil
 }
 
-// 获取今日凌晨时间戳
-func getTodayStartTimestamp() int64 {
-	now := time.Now()
-	year, month, day := now.Date()
-	todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
-	return todayStart.Unix()
-}
-
-// PlayableTodayMovieTV 获取最近24小时内更新为可播放状态的电影或电视剧
 func (s *MovieService) PlayableTodayMovieTV(ctx context.Context) ([]MovieResult, error) {
 	log.WithCtx(ctx).Infof("开始检查")
 	// 今日凌晨整点
@@ -467,6 +434,7 @@ func (s *MovieService) PlayableTodayMovieTV(ctx context.Context) ([]MovieResult,
 	var results []MovieResult
 	for _, v := range videos {
 		results = append(results, MovieResult{
+			//nolint:gosec // G115: TMDB id 为官方分配的 32 位安全值, 远小于 int32 上限
 			ID:   int32(v.ID),
 			Name: v.Names,
 			Type: v.Type,
@@ -485,7 +453,7 @@ func (s *MovieService) CheckMovieIsPlayable(ctx context.Context, movieName strin
 		return false, fmt.Errorf("搜索电影失败: %w", err)
 	}
 	if len(movies) == 0 {
-		return false, fmt.Errorf("未找到电影: %s", movieName)
+		return false, fmt.Errorf("%w: %s", ErrMovieNotFound, movieName)
 	}
 	providers, err := s.tmdbClient.GetMovieWatchProviders(ctx, int(movies[0].ID))
 	if err != nil {
@@ -586,12 +554,117 @@ func (s *MovieService) GetWatchlistTV(ctx context.Context, page int) ([]Watchlis
 	return results, response.TotalPages, response.TotalResults, nil
 }
 
+// CheckTVEpisodeIsPlayable 检查电视剧某季某集是否可播放
+func (s *MovieService) CheckTVEpisodeIsPlayable(ctx context.Context, tvName string, season int, episode int) (*EpisodeWatchInfo, error) {
+	log.WithCtx(ctx).Infof("开始检查: %s S%02dE%02d", tvName, season, episode)
+
+	// 搜索电视剧
+	shows, err := s.tmdbClient.GetSearchTVShow(ctx, tvName)
+	if err != nil {
+		return nil, fmt.Errorf("搜索电视剧失败: %w", err)
+	}
+	if len(shows) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrTVShowNotFound, tvName)
+	}
+
+	tvID := int(shows[0].ID)
+
+	// 获取该集的观看提供商
+	providers, err := s.tmdbClient.GetTVEpisodeWatchProviders(ctx, tvID, season, episode)
+	if err != nil {
+		return nil, fmt.Errorf("获取电视剧集观看提供商失败: %w", err)
+	}
+
+	info := &EpisodeWatchInfo{
+		TVName:        shows[0].Name,
+		SeasonNumber:  season,
+		EpisodeNumber: episode,
+		IsPlayable:    tmdb.HasWatchProviders(providers),
+	}
+
+	// 提取提供商名称
+	if info.IsPlayable {
+		var providerNames []string
+		for country, result := range providers.Results {
+			if result.Flatrate != nil {
+				for _, p := range *result.Flatrate {
+					providerNames = append(providerNames, fmt.Sprintf("%s(%s)", p.ProviderName, country))
+				}
+			}
+		}
+		if len(providerNames) > 0 {
+			info.Providers = strings.Join(providerNames, ", ")
+		}
+	}
+
+	log.WithCtx(ctx).Infof("检查完成: %s S%02dE%02d 可播放: %v", tvName, season, episode, info.IsPlayable)
+	return info, nil
+}
+
+// getAria2Client 获取aria2客户端（懒加载）
+// 初始化失败时不缓存, 允许下次调用重试
+func (s *MovieService) getAria2Client() (*aria2.Aria2, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.aria2Client == nil {
+		client, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
+		if err != nil {
+			return nil, fmt.Errorf("aria2客户端初始化失败: %w", err)
+		}
+		s.aria2Client = client
+	}
+	return s.aria2Client, nil
+}
+
+// MovieResult 电影搜索结果
+type MovieResult struct {
+	ID          int32  `json:"id"`
+	Name        string `json:"name"`
+	TorrentName string `json:"torrent_name,omitempty"`
+	Resolution  string `json:"resolution,omitempty"`
+	Type        string `json:"type"`
+	Web         string `json:"web,omitempty"`
+	Magnet      string `json:"magnet,omitempty"`
+}
+
+var (
+	// ErrUnsupportedLinkFormat 下载链接既不是磁力也不是 .torrent 直链
+	ErrUnsupportedLinkFormat = errors.New("不支持的链接格式: 仅支持磁力链接(magnet:?)或 .torrent 文件直链")
+	// ErrDownloadTaskNotFound aria2 队列中无对应 GID 的任务
+	ErrDownloadTaskNotFound = errors.New("未找到对应 GID 的下载任务")
+	// ErrMovieNotFound TMDB 搜索无电影结果
+	ErrMovieNotFound = errors.New("未找到电影")
+	// ErrTVShowNotFound TMDB 搜索无电视剧结果
+	ErrTVShowNotFound = errors.New("未找到电视剧")
+)
+
+// getVideoByID 通过ID获取视频信息
+func (s *MovieService) getVideoByID(id int32) (*types.FeedVideo, error) {
+	db := model.NewMovieDB()
+	var video types.FeedVideo
+	result := db.GetDB().Where("id = ?", id).First(&video)
+	if result.Error != nil {
+		return nil, fmt.Errorf("未找到ID为 %d 的视频: %w", id, result.Error)
+	}
+	return &video, nil
+}
+
+// 获取今日凌晨时间戳
+func getTodayStartTimestamp() int64 {
+	now := time.Now()
+	year, month, day := now.Date()
+	todayStart := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+	return todayStart.Unix()
+}
+
+// PlayableTodayMovieTV 获取最近24小时内更新为可播放状态的电影或电视剧
+
 // fetchLocalTVSeasons 从本地 tmdb_video 表批量取电视剧季信息
 // row_data 列存 TMDB 详情完整 JSON, 用 JSON_EXTRACT(row_data,'$.id') 精确匹配 TMDB id,
 // 单次查询替代 N 次实时 API 调用; 未入库的新收藏季信息为空
 func (s *MovieService) fetchLocalTVSeasons(ctx context.Context, items []types.WatchlistTVItem) (map[int][]SeasonInfo, error) {
 	if len(items) == 0 {
-		return nil, nil
+		return map[int][]SeasonInfo{}, nil
 	}
 	ids := make([]int, 0, len(items))
 	for _, item := range items {
@@ -636,53 +709,6 @@ type EpisodeWatchInfo struct {
 	EpisodeNumber int    `json:"episode_number"`
 	IsPlayable    bool   `json:"is_playable"`
 	Providers     string `json:"providers,omitempty"`
-}
-
-// CheckTVEpisodeIsPlayable 检查电视剧某季某集是否可播放
-func (s *MovieService) CheckTVEpisodeIsPlayable(ctx context.Context, tvName string, season int, episode int) (*EpisodeWatchInfo, error) {
-	log.WithCtx(ctx).Infof("开始检查: %s S%02dE%02d", tvName, season, episode)
-
-	// 搜索电视剧
-	shows, err := s.tmdbClient.GetSearchTVShow(ctx, tvName)
-	if err != nil {
-		return nil, fmt.Errorf("搜索电视剧失败: %w", err)
-	}
-	if len(shows) == 0 {
-		return nil, fmt.Errorf("未找到电视剧: %s", tvName)
-	}
-
-	tvID := int(shows[0].ID)
-
-	// 获取该集的观看提供商
-	providers, err := s.tmdbClient.GetTVEpisodeWatchProviders(ctx, tvID, season, episode)
-	if err != nil {
-		return nil, fmt.Errorf("获取电视剧集观看提供商失败: %w", err)
-	}
-
-	info := &EpisodeWatchInfo{
-		TVName:        shows[0].Name,
-		SeasonNumber:  season,
-		EpisodeNumber: episode,
-		IsPlayable:    tmdb.HasWatchProviders(providers),
-	}
-
-	// 提取提供商名称
-	if info.IsPlayable {
-		var providerNames []string
-		for country, result := range providers.Results {
-			if result.Flatrate != nil {
-				for _, p := range *result.Flatrate {
-					providerNames = append(providerNames, fmt.Sprintf("%s(%s)", p.ProviderName, country))
-				}
-			}
-		}
-		if len(providerNames) > 0 {
-			info.Providers = strings.Join(providerNames, ", ")
-		}
-	}
-
-	log.WithCtx(ctx).Infof("检查完成: %s S%02dE%02d 可播放: %v", tvName, season, episode, info.IsPlayable)
-	return info, nil
 }
 
 // resolutionReg 分辨率正则表达式

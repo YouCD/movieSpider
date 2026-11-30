@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
@@ -86,7 +87,7 @@ var rootCmd = &cobra.Command{
 
 		// 等待关闭完成或超时
 		<-shutdownCtx.Done()
-		if shutdownCtx.Err() == context.DeadlineExceeded {
+		if errors.Is(shutdownCtx.Err(), context.DeadlineExceeded) {
 			log.WithCtx(ctx).Warn("优雅关闭超时，强制退出")
 		} else {
 			log.WithCtx(ctx).Info("优雅关闭完成")

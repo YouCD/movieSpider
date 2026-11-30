@@ -119,7 +119,8 @@ func InitConfig(configFile string) {
 	v.SetConfigFile(configFile)
 
 	fmt.Printf("config file is %s.\n", configFile)
-	if err := v.ReadInConfig(); err != nil {
+	err := v.ReadInConfig()
+	if err != nil {
 		fmt.Printf("配置文件错误: %v\n", err)
 		os.Exit(1)
 	}
@@ -131,7 +132,8 @@ func InitConfig(configFile string) {
 		fmt.Printf("配置文件错误: %v\n", err)
 		os.Exit(1)
 	}
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	err = yaml.Unmarshal(data, cfg)
+	if err != nil {
 		fmt.Printf("读取配置错误: %v\n", err)
 		os.Exit(1)
 	}
@@ -139,12 +141,10 @@ func InitConfig(configFile string) {
 	v.WatchConfig()
 	v.OnConfigChange(handleConfigChange)
 
-	if err := initLogger(cfg); err != nil {
-		fmt.Printf("初始化日志失败: %v\n", err)
-		os.Exit(1)
-	}
+	initLogger(cfg)
 
-	if err := ValidateConfig(cfg); err != nil {
+	err = ValidateConfig(cfg)
+	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
@@ -162,26 +162,25 @@ func handleConfigChange(e fsnotify.Event) {
 		log.WithCtx(context.Background()).Errorf("读取配置文件失败: %s", err)
 		return
 	}
-	if err := yaml.Unmarshal(data, c); err != nil {
+	err = yaml.Unmarshal(data, c)
+	if err != nil {
 		log.WithCtx(context.Background()).Errorf("Unmarshal yaml failed: %s", err)
 		return
 	}
 
-	if err := ValidateConfig(c); err != nil {
+	err = ValidateConfig(c)
+	if err != nil {
 		log.WithCtx(context.Background()).Errorf("配置验证失败: %s", err)
 		return
 	}
 
-	if err := initLogger(c); err != nil {
-		log.WithCtx(context.Background()).Errorf("初始化日志失败: %s", err)
-		return
-	}
+	initLogger(c)
 	configPtr.Store(c)
 	log.WithCtx(context.Background()).Debug("日志级别： ", c.Global.LogLevel)
 }
 
 // initLogger 初始化日志配置
-func initLogger(cfg *config) error {
+func initLogger(cfg *config) {
 	logConfig := &log.Config{
 		Stdout: true,
 	}
@@ -192,12 +191,12 @@ func initLogger(cfg *config) error {
 	}
 	log.Init(logConfig)
 	log.SetLogLevel(cfg.Global.LogLevel)
-	return nil
 }
 
 // ValidateConfig 验证配置
-func ValidateConfig(s interface{}) error {
-	if err := validate.Struct(s); err != nil {
+func ValidateConfig(s any) error {
+	err := validate.Struct(s)
+	if err != nil {
 		//nolint:errorlint
 		if _, ok := err.(*validator.InvalidValidationError); ok {
 			//nolint:wrapcheck
@@ -212,8 +211,9 @@ func ValidateConfig(s interface{}) error {
 	return nil
 }
 
-// ValidateFc 是 ValidateConfig 的别名，保持向后兼容
+// ValidateFc 是 ValidateConfig 的别名，保持向后兼容。
+//
 // Deprecated: 使用 ValidateConfig 代替
-func ValidateFc(s interface{}) error {
+func ValidateFc(s any) error {
 	return ValidateConfig(s)
 }

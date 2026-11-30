@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"strings"
@@ -40,7 +41,10 @@ func (t *TGBot) SendReportFeedVideosMsg(ctx context.Context, msgChatID, msgID in
 				MessageID: int(msgID),
 			},
 		})
-		return err
+		if err != nil {
+			return fmt.Errorf("SendMessage: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -76,13 +80,13 @@ const baseMsgTmpl = `<b>片名：</b> {{.Name}}
 
 // notificationTemplates 定义不同通知类型的模板
 var notificationTemplates = map[notifyType]string{
-	notifyTypeDownload:           `<b>下载通知</b>
+	notifyTypeDownload: `<b>下载通知</b>
 ` + baseMsgTmpl,
-	notifyTypeDatePublished:      `<b>上映通知</b>
+	notifyTypeDatePublished: `<b>上映通知</b>
 ` + baseMsgTmpl,
-	notifyTypeDownloadComplete:   `<b>下载完毕通知</b>
+	notifyTypeDownloadComplete: `<b>下载完毕通知</b>
 ` + baseMsgTmpl,
-	notifyTypeDownloadFailed:     `<b>下载失败通知</b>
+	notifyTypeDownloadFailed: `<b>下载失败通知</b>
 ` + baseMsgTmpl,
 }
 
@@ -121,12 +125,23 @@ func escapeSlice(in []string) []string {
 	return out
 }
 
+var (
+	// ErrUnsupportedNotifyType 通知类型未在模板表中注册
+	ErrUnsupportedNotifyType = errors.New("unsupported notifyType")
+	// ErrNotifyVideoEmpty 通知视频 FeedVideo 与 TMDBVideo 同时为空, 无内容可渲染
+	ErrNotifyVideoEmpty = errors.New("FeedVideo 和 TMDBVideo 均为空")
+)
+
 func (t *TGBot) notifyTemplate(notifyType notifyType) (*template.Template, error) {
 	tmplContent, ok := notificationTemplates[notifyType]
 	if !ok {
-		return nil, fmt.Errorf("unsupported notifyType: %d", notifyType)
+		return nil, fmt.Errorf("%w: %d", ErrUnsupportedNotifyType, notifyType)
 	}
-	return template.New("base").Parse(tmplContent)
+	tmpl, err := template.New("base").Parse(tmplContent)
+	if err != nil {
+		return nil, fmt.Errorf("解析通知模板: %w", err)
+	}
+	return tmpl, nil
 }
 
 // buildNotifyMessage 组装通知消息。
@@ -140,49 +155,57 @@ func (t *TGBot) buildNotifyMessage(ctx context.Context, v *types.DownloadNotifyV
 		ErrorMsg: html.EscapeString(v.ErrorMsg),
 	}
 	var rowData *types.RowData
-	if v.TMDBVideo != nil {
-		video := v.TMDBVideo
-		var names []string
-		if err := json.Unmarshal([]byte(video.Names), &names); err != nil || len(names) == 0 {
-			log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析片名失败: %v, names: %s", err, video.Names)
-		} else {
-			msg.Name = html.EscapeString(names[0])
-		}
-		msg.ImdbID = video.ImdbID
-		msg.DatePublished = video.DatePublished
-		rd := types.RowData{}
-		if err := json.Unmarshal([]byte(video.RowData), &rd); err != nil {
-			log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析 RowData 失败: %v, imdb_id: %s", err, video.ImdbID)
-		} else {
-			rowData = &rd
-			msg.Description = html.EscapeString(rd.Overview)
-			for _, g := range rd.Genres {
-				msg.Genre = append(msg.Genre, g.Name)
+	switch {
+	case v.TMDBVideo != nil:
+		{
+			video := v.TMDBVideo
+			var names []string
+			err := json.Unmarshal([]byte(video.Names), &names)
+			if err != nil || len(names) == 0 {
+				log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析片名失败: %v, names: %s", err, video.Names)
+			} else {
+				msg.Name = html.EscapeString(names[0])
 			}
-			for _, c := range rd.Credits.Crew {
-				if c.Job == "Director" {
-					msg.Director = append(msg.Director, c.Name)
+			msg.ImdbID = video.ImdbID
+			msg.DatePublished = video.DatePublished
+			rd := types.RowData{}
+			err = json.Unmarshal([]byte(video.RowData), &rd)
+			if err != nil {
+				log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析 RowData 失败: %v, imdb_id: %s", err, video.ImdbID)
+			} else {
+				rowData = &rd
+				msg.Description = html.EscapeString(rd.Overview)
+				for _, g := range rd.Genres {
+					msg.Genre = append(msg.Genre, g.Name)
+				}
+				for _, c := range rd.Credits.Crew {
+					if c.Job == "Director" {
+						msg.Director = append(msg.Director, c.Name)
+					}
+				}
+				for _, c := range rd.Credits.Cast {
+					if len(msg.Actor) < 5 {
+						msg.Actor = append(msg.Actor, c.Name)
+					}
 				}
 			}
-			for _, c := range rd.Credits.Cast {
-				if len(msg.Actor) < 5 {
-					msg.Actor = append(msg.Actor, c.Name)
-				}
-			}
 		}
-	} else if v.FeedVideo != nil {
+	case v.FeedVideo != nil:
 		msg.Name = html.EscapeString(v.FeedVideo.Name)
 		msg.ImdbID = v.FeedVideo.ImdbID
 		// 反查 TMDB 补充元数据; 失败(ImdbID 为空或无对应行)时降级为纯 feed 信息
 		if v.FeedVideo.ImdbID != "" {
-			if video, err := model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, v.FeedVideo.ImdbID); err == nil && video != nil {
+			video, err := model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, v.FeedVideo.ImdbID)
+			if err == nil && video != nil {
 				var names []string
-				if err := json.Unmarshal([]byte(video.Names), &names); err == nil && len(names) > 0 {
+				err = json.Unmarshal([]byte(video.Names), &names)
+				if err == nil && len(names) > 0 {
 					msg.Name = html.EscapeString(names[0])
 				}
 				msg.DatePublished = video.DatePublished
 				rd := types.RowData{}
-				if err := json.Unmarshal([]byte(video.RowData), &rd); err == nil {
+				err = json.Unmarshal([]byte(video.RowData), &rd)
+				if err == nil {
 					rowData = &rd
 					msg.Description = html.EscapeString(rd.Overview)
 					for _, g := range rd.Genres {
@@ -193,8 +216,8 @@ func (t *TGBot) buildNotifyMessage(ctx context.Context, v *types.DownloadNotifyV
 				log.WithCtx(ctx).Warnf("buildNotifyMessage: 反查 TMDB 失败, 降级为纯 feed 通知: %v, imdb_id: %s", err, v.FeedVideo.ImdbID)
 			}
 		}
-	} else {
-		return nil, "", fmt.Errorf("FeedVideo 和 TMDBVideo 均为空")
+	default:
+		return nil, "", ErrNotifyVideoEmpty
 	}
 	msg.Director = escapeSlice(msg.Director)
 	msg.Actor = escapeSlice(msg.Actor)
@@ -221,7 +244,8 @@ func (t *TGBot) SendDatePublishedOrDownloadMsg(ctx context.Context, v *types.Dow
 		return
 	}
 	b := strings.Builder{}
-	if err := tmpl.Execute(&b, msg); err != nil {
+	err = tmpl.Execute(&b, msg)
+	if err != nil {
 		log.WithCtx(ctx).Error(err)
 		return
 	}

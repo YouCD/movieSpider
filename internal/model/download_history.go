@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,8 +14,9 @@ import (
 )
 
 var (
-	ErrVideoIsNil   = errors.New("video is nil")
-	ErrHistoryIsNil = errors.New("history is nil")
+	ErrVideoIsNil             = errors.New("video is nil")
+	ErrHistoryIsNil           = errors.New("history is nil")
+	ErrShouldDownloadRejected = errors.New("should download check rejected")
 )
 
 // AddDownloadHistory
@@ -100,7 +102,7 @@ func decideShouldDownload(h *types.DownloadHistory, hist, pack *types.DownloadHi
 	if h.Resolution == 0 {
 		return ShouldDownloadResult{
 			ShouldDownload: false,
-			Reason:         fmt.Sprintf("种子名: %s, 分辨率为0, err: %v", h.TorrentName, ErrFeedVideoResolutionTooLow),
+			Reason:         "种子名: " + h.TorrentName + ", 分辨率为0, err: " + ErrFeedVideoResolutionTooLow.Error(),
 		}
 	}
 
@@ -109,7 +111,7 @@ func decideShouldDownload(h *types.DownloadHistory, hist, pack *types.DownloadHi
 		if h.Resolution > hist.Resolution {
 			return ShouldDownloadResult{
 				ShouldDownload: true,
-				Reason:         fmt.Sprintf("找到更高分辨率版本: %d -> %d", hist.Resolution, h.Resolution),
+				Reason:         "找到更高分辨率版本: " + strconv.FormatInt(hist.Resolution, 10) + " -> " + strconv.FormatInt(h.Resolution, 10),
 			}
 		}
 		return ShouldDownloadResult{
@@ -154,7 +156,7 @@ func (m *MovieDB) FindFeedVideoInDownloadHistory(v *types.FeedVideo) (*types.Fee
 	if result.ShouldDownload {
 		return v, nil
 	}
-	return nil, fmt.Errorf("%s", result.Reason)
+	return nil, fmt.Errorf("%w: %s", ErrShouldDownloadRejected, result.Reason)
 }
 
 // ShouldDownload
@@ -173,7 +175,7 @@ func (m *MovieDB) ShouldDownload(v *types.FeedVideo) ShouldDownloadResult {
 	if downloadHistory == nil {
 		return ShouldDownloadResult{
 			ShouldDownload: false,
-			Reason:         fmt.Sprintf("不能将种子转换为 downloadHistory: %s", v.TorrentName),
+			Reason:         "不能将种子转换为 downloadHistory: " + v.TorrentName,
 		}
 	}
 
@@ -226,7 +228,7 @@ func (m *MovieDB) BatchShouldDownload(videos ...*types.FeedVideo) map[int]Should
 		if h == nil {
 			results[int(v.ID)] = ShouldDownloadResult{
 				ShouldDownload: false,
-				Reason:         fmt.Sprintf("不能将种子转换为 downloadHistory: %s", v.TorrentName),
+				Reason:         "不能将种子转换为 downloadHistory: " + v.TorrentName,
 			}
 			continue
 		}
@@ -242,7 +244,8 @@ func (m *MovieDB) BatchShouldDownload(videos ...*types.FeedVideo) map[int]Should
 
 	// 一次查出所有相关片名的下载历史
 	var rows []types.DownloadHistory
-	if err := m.db.Model(&types.DownloadHistory{}).Where("name IN ?", names).Find(&rows).Error; err != nil {
+	err := m.db.Model(&types.DownloadHistory{}).Where("name IN ?", names).Find(&rows).Error
+	if err != nil {
 		for _, c := range convs {
 			results[int(c.video.ID)] = ShouldDownloadResult{ShouldDownload: false, Reason: fmt.Sprintf("查询数据库失败: %v", err)}
 		}

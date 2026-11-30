@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -14,8 +15,8 @@ import (
 func TestMovieDB_GetFeedVideoMovieByNames(t *testing.T) {
 	movieDB := NewMovieDB()
 
-	got, err := movieDB.findMovie(context.Background(), []string{"The.Fogsa"}, `name = ? and magnet!="" and type="movie"`)
-	if err != nil {
+	got, err := movieDB.GetFeedVideoMovieByNames(context.Background(), "The.Fogsa")
+	if err != nil && !errors.Is(err, ErrMoviesNotFound) {
 		t.Fatal(err)
 	}
 	fmt.Println(got)

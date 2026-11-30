@@ -69,11 +69,15 @@ func reportAria2TaskStatistics() {
 	downloadTable := tablewriter.NewWriter(os.Stdout)
 	downloadTable.Header([]string{"GID", "大小", "已完成", "文件名"})
 	for _, file := range files {
-		downloadTable.Append([]string{file.GID, file.Size, file.Completed, file.FileName})
+		if err := downloadTable.Append([]string{file.GID, file.Size, file.Completed, file.FileName}); err != nil {
+			log.WithCtx(context.Background()).Errorf("Report: 写表格行失败: %v", err)
+		}
 	}
 
 	log.WithCtx(context.Background()).Info("\n\n当前下载信息: ")
-	downloadTable.Render()
+	if err := downloadTable.Render(); err != nil {
+		log.WithCtx(context.Background()).Errorf("Report: 渲染表格失败: %v", err)
+	}
 }
 
 func reportFeedVideoStatistics() {
@@ -88,7 +92,9 @@ func reportFeedVideoStatistics() {
 	var Total int
 	for _, reportCount := range count {
 		Total += reportCount.Count
-		table.Append([]string{reportCount.Web, strconv.Itoa(reportCount.Count)})
+		if err := table.Append([]string{reportCount.Web, strconv.Itoa(reportCount.Count)}); err != nil {
+			log.WithCtx(context.Background()).Errorf("Report: 写表格行失败: %v", err)
+		}
 	}
 	if Total == 0 {
 		log.WithCtx(context.Background()).Info("无下载资源")
@@ -96,7 +102,9 @@ func reportFeedVideoStatistics() {
 	}
 	table.Footer([]string{"总数", strconv.Itoa(Total)})
 	log.WithCtx(context.Background()).Info("\n\n下载统计: ")
-	table.Render()
+	if err := table.Render(); err != nil {
+		log.WithCtx(context.Background()).Errorf("Report: 渲染表格失败: %v", err)
+	}
 
 	count, err = model.NewMovieDB().CountFeedVideoByToday()
 	if err != nil {
@@ -117,7 +125,9 @@ func reportFeedVideoStatistics() {
 	var todayTotal int
 	for _, reportCount := range count {
 		todayTotal += reportCount.Count
-		table.Append([]string{reportCount.Web, strconv.Itoa(reportCount.Count)})
+		if err := table.Append([]string{reportCount.Web, strconv.Itoa(reportCount.Count)}); err != nil {
+			log.WithCtx(context.Background()).Errorf("Report: 写表格行失败: %v", err)
+		}
 	}
 	if todayTotal == 0 {
 		log.WithCtx(context.Background()).Info("今日无新增资源")
@@ -125,7 +135,9 @@ func reportFeedVideoStatistics() {
 	}
 	table.Footer([]string{"总数", strconv.Itoa(todayTotal)})
 	log.WithCtx(context.Background()).Info("\n\n今日下载统计: ")
-	table.Render()
+	if err := table.Render(); err != nil {
+		log.WithCtx(context.Background()).Errorf("Report: 渲染表格失败: %v", err)
+	}
 }
 
 // aria2 下载队列
@@ -143,8 +155,12 @@ func reportAria2DownloadQueue() {
 	table := tablewriter.NewWriter(os.Stdout)
 	table.Header([]string{"Gid", "Names", "Type"})
 	for k, v := range task {
-		table.Append([]string{k, v.Name, v.Type})
+		if err := table.Append([]string{k, v.Name, v.Type}); err != nil {
+			log.WithCtx(context.Background()).Errorf("Report: 写表格行失败: %v", err)
+		}
 	}
 	log.WithCtx(context.Background()).Info("\n\n下载队列: ")
-	table.Render()
+	if err := table.Render(); err != nil {
+		log.WithCtx(context.Background()).Errorf("Report: 渲染表格失败: %v", err)
+	}
 }

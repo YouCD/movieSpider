@@ -72,5 +72,5 @@ func (f *Yts) Crawler(ctx context.Context) (videos []*types.FeedVideoBase, err e
 		}(video)
 	}
 	wg.Wait()
-	return
+	return videos, nil
 }

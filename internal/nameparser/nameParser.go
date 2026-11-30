@@ -3,6 +3,7 @@ package nameparser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -129,7 +130,7 @@ Fallout.S02.COMPLETE.2160p.AMZN.WEB-DL.DV.HDR10+.MULTi.DDP5.1.Atmos.H265.MP4-BTM
 **只输出解析后的JSON数组，不要包含任何额外文字或解释。**
 `
 
-var ErrNamesIsEmpty = fmt.Errorf("names is empty")
+var ErrNamesIsEmpty = errors.New("names is empty")
 
 type headerTransport struct {
 	base    http.RoundTripper
@@ -140,11 +141,15 @@ func (h *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	for k, v := range h.headers {
 		req.Header.Set(k, v)
 	}
-	return h.base.RoundTrip(req)
+	resp, err := h.base.RoundTrip(req)
+	if err != nil {
+		return resp, fmt.Errorf("headerTransport.RoundTrip: %w", err)
+	}
+	return resp, nil
 }
 func ModelHandler(ctx context.Context, names ...string) (map[string]*types.LLMResult, error) {
 	if len(names) == 0 {
-		return nil, ErrNamesIsEmpty //nolint:err113
+		return nil, ErrNamesIsEmpty
 	}
 	conf := openai.DefaultAnthropicConfig(config.Config().LLM.ApiKey, config.Config().LLM.BaseURL)
 	conf.APIType = openai.APITypeOpenAI
@@ -171,7 +176,6 @@ func ModelHandler(ctx context.Context, names ...string) (map[string]*types.LLMRe
 		},
 	)
 	if err != nil {
-		//nolint:err113
 		return nil, fmt.Errorf("解析失败: %s,err:%w", names, err)
 	}
 	if len(resp.Choices) == 0 {
@@ -190,10 +194,8 @@ func ModelHandler(ctx context.Context, names ...string) (map[string]*types.LLMRe
 	// 也尽量保留能对齐的结果, 避免整批丢弃
 	resultMap := make(map[string]*types.LLMResult)
 	n := len(names)
-	if len(result) < n {
-		n = len(result)
-	}
-	for index := 0; index < n; index++ {
+	n = min(n, len(result))
+	for index := range n {
 		if result[index] == nil || result[index].NewName == "" {
 			continue
 		}

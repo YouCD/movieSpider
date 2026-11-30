@@ -71,7 +71,7 @@ func (b *BaseFeeder) WebName() string {
 }
 
 type FeederAbstractFactory interface {
-	CreateFeeder(args ...interface{}) Feeder
+	CreateFeeder(args ...any) Feeder
 }
 
 func (b *BaseFeeder) HTTPRequest(ctx context.Context, urlStr string) ([]byte, error) {

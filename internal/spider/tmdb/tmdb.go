@@ -393,8 +393,8 @@ func convertTVDetails(result *tmdb.TVDetails) *types.TmDBTVDetailData {
 	}
 }
 
-func convertEpisodeRunTime(runtimes []int) []interface{} {
-	result := make([]interface{}, len(runtimes))
+func convertEpisodeRunTime(runtimes []int) []any {
+	result := make([]any, len(runtimes))
 	for i, r := range runtimes {
 		result[i] = r
 	}

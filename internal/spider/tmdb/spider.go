@@ -3,6 +3,7 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -167,7 +168,7 @@ func (s *TMDBSpider) processMovie(ctx context.Context, movie types.WatchlistMovi
 	// 存入数据库
 	db := model.NewMovieDB()
 	if err := db.CreatTMDBVideo(ctx, video); err != nil {
-		if err == model.ErrDataExist {
+		if errors.Is(err, model.ErrDataExist) {
 			log.WithCtx(ctx).Debugf("电影已存在: %s (IMDB: %s)", movie.Title, details.ImdbID)
 			return
 		}
@@ -223,7 +224,11 @@ func (s *TMDBSpider) processTV(ctx context.Context, tv types.WatchlistTVItem) {
 			})
 		}
 	}
-	seasonsInfo, _ := json.Marshal(seasons)
+	seasonsInfo, err := json.Marshal(seasons)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("序列化季信息失败: %s", err)
+		return
+	}
 
 	// 创建TMDBVideo
 	video := &types.TMDBVideo{
@@ -240,7 +245,7 @@ func (s *TMDBSpider) processTV(ctx context.Context, tv types.WatchlistTVItem) {
 	// 存入数据库
 	db := model.NewMovieDB()
 	if err := db.CreatTMDBVideo(ctx, video); err != nil {
-		if err == model.ErrDataExist {
+		if errors.Is(err, model.ErrDataExist) {
 			log.WithCtx(ctx).Debugf("电视剧已存在: %s (IMDB: %s)", tv.Name, externalIDs.ImdbID)
 			return
 		}

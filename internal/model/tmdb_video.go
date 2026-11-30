@@ -35,7 +35,7 @@ func (m *MovieDB) CreatTMDBVideo(ctx context.Context, video *types.TMDBVideo) (e
 	if v != nil {
 		log.WithCtx(ctx).Debugf("CreatTMDBVideo已存在 %#v", v)
 		// 将该记录变更为 可播放
-		//if err = m.UpdateTMDBVideo(video); err != nil {
+		// if err = m.UpdateTMDBVideo(video); err != nil {
 		//	log.WithCtx(ctx).Error(err)
 		//}
 		return ErrDataExist
@@ -191,7 +191,7 @@ func (m *MovieDB) FetchPlayableVideosAndUpdate(ctx context.Context, p bool, sinc
 //	@param imdbID
 //	@return error
 func (m *MovieDB) UpdatePlayableStatus(ctx context.Context, imdbID string) error {
-	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("imdb_id = ?", imdbID).Updates(map[string]interface{}{
+	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("imdb_id = ?", imdbID).Updates(map[string]any{
 		"playable": "true",
 	}).Error
 	if err != nil {

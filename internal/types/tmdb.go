@@ -11,8 +11,8 @@ type TmDBTVDetailData struct {
 		Gender      int    `json:"gender"`
 		ProfilePath string `json:"profile_path"`
 	} `json:"created_by"`
-	EpisodeRunTime []interface{} `json:"episode_run_time"`
-	FirstAirDate   string        `json:"first_air_date"`
+	EpisodeRunTime []any  `json:"episode_run_time"`
+	FirstAirDate   string `json:"first_air_date"`
 	Genres         []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
@@ -37,8 +37,8 @@ type TmDBTVDetailData struct {
 		ShowID         int     `json:"show_id"`
 		StillPath      string  `json:"still_path"`
 	} `json:"last_episode_to_air"`
-	Name             string      `json:"name"`
-	NextEpisodeToAir interface{} `json:"next_episode_to_air"`
+	Name             string `json:"name"`
+	NextEpisodeToAir any    `json:"next_episode_to_air"`
 	Networks         []struct {
 		ID            int    `json:"id"`
 		LogoPath      string `json:"logo_path"`
@@ -87,23 +87,23 @@ type TmDBTVDetailData struct {
 
 //nolint:tagliatelle
 type TmDBMovieDetailData struct {
-	Adult               bool        `json:"adult"`
-	BackdropPath        interface{} `json:"backdrop_path"`
-	BelongsToCollection interface{} `json:"belongs_to_collection"`
-	Budget              int         `json:"budget"`
+	Adult               bool `json:"adult"`
+	BackdropPath        any  `json:"backdrop_path"`
+	BelongsToCollection any  `json:"belongs_to_collection"`
+	Budget              int  `json:"budget"`
 	Genres              []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 	} `json:"genres"`
-	Homepage            string        `json:"homepage"`
-	ID                  int           `json:"id"`
-	ImdbID              string        `json:"imdb_id"`
-	OriginalLanguage    string        `json:"original_language"`
-	OriginalTitle       string        `json:"original_title"`
-	Overview            string        `json:"overview"`
-	Popularity          float64       `json:"popularity"`
-	PosterPath          string        `json:"poster_path"`
-	ProductionCompanies []interface{} `json:"production_companies"`
+	Homepage            string  `json:"homepage"`
+	ID                  int     `json:"id"`
+	ImdbID              string  `json:"imdb_id"`
+	OriginalLanguage    string  `json:"original_language"`
+	OriginalTitle       string  `json:"original_title"`
+	Overview            string  `json:"overview"`
+	Popularity          float64 `json:"popularity"`
+	PosterPath          string  `json:"poster_path"`
+	ProductionCompanies []any   `json:"production_companies"`
 	ProductionCountries []struct {
 		Iso31661 string `json:"iso_3166_1"`
 		Name     string `json:"name"`

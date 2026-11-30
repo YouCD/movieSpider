@@ -47,7 +47,7 @@ func sortByTimestampDesc(videos []*types.FeedVideo) {
 
 // FilterByResolution
 //
-//	@Description: 根据清晰度过滤: 先按下载历史去重, 再每档清晰度最多取2个源
+//	@Description: 根据清晰度过滤: 先按下载历史去重, 再每档清晰度只取最优的1个源
 //	@param ctx
 //	@param movieOrTV
 //	@param videos
@@ -100,7 +100,7 @@ func UpdateFeedVideoAndDownloadHistory(video *types.FeedVideo) {
 
 // FilterVideosByResolution
 //
-//	@Description: 根据分辨率过滤, 每档清晰度最多取2个源
+//	@Description: 根据分辨率过滤, 每档清晰度只取最优的1个源
 //	@param movieOrTV
 //	@param videos
 //	@return needDownloadFeedVideo  需要下载的资源
@@ -166,28 +166,17 @@ func HandlerMovie(videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.Fe
 	Videos2160P, Videos1080P := SortByResolution(videos)
 	// 如果 Videos2160P 有 数据
 	if len(Videos2160P) > 0 {
-		// 如果 Videos2160P 有大于2个片源
-		if len(Videos2160P) >= 2 {
-			// 前两个放到 needDownloadFeedVideo 列表
-			needDownloadFeedVideo = append(needDownloadFeedVideo, Videos2160P[0:2]...)
-			// 第3个往后放到 needRecordFeedVideo 列表
-			needRecordFeedVideo = append(needRecordFeedVideo, Videos2160P[2:]...)
-			// Videos1080P 放到 needRecordFeedVideo 列表
-			needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P...)
-		} else {
-			// 如果 Videos2160P 少于2个片源
-			needDownloadFeedVideo = append(needDownloadFeedVideo, Videos2160P...)
-			needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P...)
-		}
+		// 只下载最优的1个 2160P 源, 其余片源压掉只记日志
+		needDownloadFeedVideo = append(needDownloadFeedVideo, Videos2160P[0])
+		needRecordFeedVideo = append(needRecordFeedVideo, Videos2160P[1:]...)
+		// 有 2160P 时, 所有 1080P 一律不下载, 放到 needRecordFeedVideo 列表
+		needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P...)
+		return
 	}
-	// 只有没有 2160P 资源时, 才下载 1080P (else if 避免与 2160P 重复下载)
-	if len(Videos2160P) == 0 {
-		if len(Videos1080P) >= 2 {
-			needDownloadFeedVideo = append(needDownloadFeedVideo, Videos1080P[0:2]...)
-			needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P[2:]...)
-		} else {
-			needDownloadFeedVideo = append(needDownloadFeedVideo, Videos1080P...)
-		}
+	// 只有没有 2160P 资源时, 才下载 1080P, 同样只取最优的1个源
+	if len(Videos1080P) > 0 {
+		needDownloadFeedVideo = append(needDownloadFeedVideo, Videos1080P[0])
+		needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P[1:]...)
 	}
 	return
 }

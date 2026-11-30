@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-//nolint:gochecknoglobals,unused
+//nolint:gochecknoglobals
 var (
 	tgBotClient *TGBot
 	tgBotMtx    sync.Mutex
@@ -60,10 +61,75 @@ func NewTgBot(botToken string, tgIDs []int) *TGBot {
 	return t
 }
 
+type notifyType int
+
+const (
+	notifyTypeDownload notifyType = iota + 1
+	notifyTypeDownloadComplete
+	notifyTypeDatePublished
+	notifyTypeDownloadFailed // 下载失败(aria2 状态 error)通知
+)
+
+// StartBot 启动bot。
+// 三条通知流水线(下载/上映/下载完毕, 含 aria2 追踪表重建)无条件启动;
+// TG 客户端创建失败只影响消息投递, 后台每 30 秒自动重试直到成功
+func (t *TGBot) StartBot(ctx context.Context) {
+	// 发送通知 下载 通知
+	t.downloadNotify(ctx)
+	// 发送通知 上映 通知
+	t.datePublishedNotify(ctx)
+	// 发送通知 下载完毕 通知
+	t.downloadCompleteNotify(ctx)
+
+	// TG 客户端未就绪时(代理/网络异常), 后台每 30 秒重试, 恢复后通知自动恢复
+	if !t.tryCreateBot(ctx) {
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					if t.tryCreateBot(ctx) {
+						return
+					}
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+}
+
+// truncateString 截断字符串到指定长度
+func truncateString(s string, maxLen int) string {
+	if utf8.RuneCountInString(s) <= maxLen {
+		return s
+	}
+	nameRune := []rune(s)
+	return string(nameRune[:maxLen])
+}
+
+// SendStrMsg 发送字符串消息
+func (t *TGBot) SendStrMsg(msg string) {
+	ctx := context.Background()
+	t.sendWithBot(ctx, "文本消息: "+msg, func(b *bot.Bot) error {
+		var lastErr error
+		for _, id := range t.IDs {
+			_, err := b.SendMessage(ctx, &bot.SendMessageParams{
+				ChatID: int64(id),
+				Text:   msg,
+			})
+			if err != nil {
+				log.WithCtx(ctx).Error(err)
+				lastErr = err
+			}
+		}
+		return lastErr
+	})
+}
+
 // tryCreateBot 尝试创建并启动 TG 客户端(幂等, 重复调用安全)。
 // 返回客户端当前是否可用; 失败时由调用方决定重试策略
-//
-//nolint:dupl
 func (t *TGBot) tryCreateBot(ctx context.Context) bool {
 	t.botMtx.Lock()
 	defer t.botMtx.Unlock()
@@ -120,47 +186,9 @@ func (t *TGBot) sendWithBot(ctx context.Context, what string, sendFn func(b *bot
 		b = t.bot
 		t.botMtx.Unlock()
 	}
-	if err := sendFn(b); err != nil {
+	err := sendFn(b)
+	if err != nil {
 		log.WithCtx(ctx).Error(err)
-	}
-}
-
-type notifyType int
-
-const (
-	notifyTypeDownload notifyType = iota + 1
-	notifyTypeDownloadComplete
-	notifyTypeDatePublished
-	notifyTypeDownloadFailed // 下载失败(aria2 状态 error)通知
-)
-
-// StartBot 启动bot。
-// 三条通知流水线(下载/上映/下载完毕, 含 aria2 追踪表重建)无条件启动;
-// TG 客户端创建失败只影响消息投递, 后台每 30 秒自动重试直到成功
-func (t *TGBot) StartBot(ctx context.Context) {
-	// 发送通知 下载 通知
-	t.downloadNotify(ctx)
-	// 发送通知 上映 通知
-	t.datePublishedNotify(ctx)
-	// 发送通知 下载完毕 通知
-	t.downloadCompleteNotify(ctx)
-
-	// TG 客户端未就绪时(代理/网络异常), 后台每 30 秒重试, 恢复后通知自动恢复
-	if !t.tryCreateBot(ctx) {
-		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					if t.tryCreateBot(ctx) {
-						return
-					}
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
 	}
 }
 
@@ -257,45 +285,16 @@ func (t *TGBot) sendReplyMessage(chatID int64, messageID int, text string) {
 				MessageID: messageID,
 			},
 		})
-		return err
-	})
-}
-
-// truncateString 截断字符串到指定长度
-func truncateString(s string, maxLen int) string {
-	if utf8.RuneCountInString(s) <= maxLen {
-		return s
-	}
-	nameRune := []rune(s)
-	return string(nameRune[:maxLen])
-}
-
-// SendStrMsg 发送字符串消息
-func (t *TGBot) SendStrMsg(msg string) {
-	ctx := context.Background()
-	t.sendWithBot(ctx, "文本消息: "+msg, func(b *bot.Bot) error {
-		var lastErr error
-		for _, id := range t.IDs {
-			if _, err := b.SendMessage(ctx, &bot.SendMessageParams{
-				ChatID: int64(id),
-				Text:   msg,
-			}); err != nil {
-				log.WithCtx(ctx).Error(err)
-				lastErr = err
-			}
+		if err != nil {
+			return fmt.Errorf("SendMessage: %w", err)
 		}
-		return lastErr
+		return nil
 	})
 }
 
 // inArray 判断数组中是否存在某个值
 func inArray(val int, array []int) bool {
-	for _, v := range array {
-		if v == val {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(array, val)
 }
 
 // checkUser 检查用户是否有权限
@@ -348,13 +347,14 @@ func (t *TGBot) downloadCompleteNotify(ctx context.Context) {
 	go func() {
 		aria2Server, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
 		if err != nil {
-			log.WithCtx(context.Background()).Error(err)
+			log.WithCtx(ctx).Error(err)
 			return
 		}
 		// 进程重启后内存任务表丢失, 从 aria2 活动/等待队列重建, 恢复下载完成/失败通知
 		// resync 是慢操作(逐 gid RPC + 一次全表扫描), 后台执行, 不阻塞下面的订阅循环
 		go func() {
-			if n, err := aria2Server.ResyncDownloadTasks(ctx); err != nil {
+			n, err := aria2Server.ResyncDownloadTasks(ctx)
+			if err != nil {
 				log.WithCtx(ctx).Errorf("ResyncDownloadTasks 失败: %v", err)
 			} else {
 				log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复 %d 个下载任务的通知追踪", n)

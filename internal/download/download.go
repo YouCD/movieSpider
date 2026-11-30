@@ -28,9 +28,7 @@ func NewDownloader(scheduling string) *Download {
 
 func (d *Download) DownloadByName(ctx context.Context, name, resolution string) string {
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		feedBt4g := searchspider.NewFeedBt4g(name, d.ResolutionStr2Int(resolution))
 		if feedBt4g == nil {
 			log.WithCtx(ctx).Error("创建 BT4g 爬虫失败")
@@ -40,7 +38,7 @@ func (d *Download) DownloadByName(ctx context.Context, name, resolution string) 
 		if err != nil {
 			log.WithCtx(ctx).Error(err)
 		}
-	}()
+	})
 	wg.Wait()
 
 	// 获取磁力连接
@@ -58,10 +56,10 @@ func (d *Download) DownloadByName(ctx context.Context, name, resolution string) 
 		}
 	}
 
-	// 与定时任务一致: 每档清晰度最多下载2个源
+	// 与定时任务一致: 每档清晰度只下载最优的1个源
 	filtered, _ = FilterByResolution(ctx, types.VideoTypeMovie, filtered...)
 
-	if len(videos) == 0 {
+	if len(filtered) == 0 {
 		return "所有资源已下载过,或没有可下载资源."
 	}
 
@@ -73,7 +71,7 @@ func (d *Download) DownloadByName(ctx context.Context, name, resolution string) 
 	}
 
 	downloadedCount := 0
-	for _, v := range videos {
+	for _, v := range filtered {
 		if v.Name == "" {
 			log.WithCtx(ctx).Warnf("TorrentName: %v ,name is nil", v.TorrentName)
 			continue
@@ -84,7 +82,8 @@ func (d *Download) DownloadByName(ctx context.Context, name, resolution string) 
 			continue
 		}
 		log.WithCtx(ctx).Infof("Downloader: %s 开始下载. GID: %s", v.Name, gid)
-		if err = model.NewMovieDB().UpdateFeedVideoDownloadByID(v.ID, 1); err != nil {
+		err = model.NewMovieDB().UpdateFeedVideoDownloadByID(v.ID, 1)
+		if err != nil {
 			log.WithCtx(ctx).Error(err)
 		}
 		downloadedCount++
@@ -172,7 +171,8 @@ func (d *Download) download(ctx context.Context, tvOrMovie types.VideoType, f ge
 	}
 	// 批量更新
 	if len(allVideoList) > 0 {
-		if err = model.NewMovieDB().UpdateFeedVideos(ctx, allVideoList...); err != nil {
+		err = model.NewMovieDB().UpdateFeedVideos(ctx, allVideoList...)
+		if err != nil {
 			log.WithCtx(ctx).Error(err)
 		}
 	}
@@ -198,13 +198,28 @@ func (d *Download) download(ctx context.Context, tvOrMovie types.VideoType, f ge
 		return nil
 	}
 
-	// 推送磁力连接至 aria2
-	if err = d.aria2Download(ctx, needDownloadFeedVideo...); err != nil {
+	// 推送磁力连接至 aria2, 只返回成功入队的视频
+	added, err := d.aria2Download(ctx, needDownloadFeedVideo...)
+	if err != nil {
 		log.WithCtx(ctx).Error(err)
 	}
 
 	// 更新feedVideo的下载状态，记录这一次下载的视频
-	for _, video := range needDownloadFeedVideo {
+	// 只有真正入队成功的才标 download=1 并写历史;
+	// 添加失败的重置为 download=0, 下轮 cron 会重新查到并选中重试, 避免幽灵记录把真种子永久拦死
+	addedSet := make(map[int32]struct{}, len(added))
+	for _, v := range added {
+		addedSet[v.ID] = struct{}{}
+	}
+	for _, v := range needDownloadFeedVideo {
+		if _, ok := addedSet[v.ID]; !ok {
+			err := model.NewMovieDB().UpdateFeedVideoDownloadByID(v.ID, 0)
+			if err != nil {
+				log.WithCtx(ctx).Errorf("添加失败行重置 download=0 失败: torrent=%s, err: %v", v.TorrentName, err)
+			}
+		}
+	}
+	for _, video := range added {
 		log.WithCtx(ctx).Infow(tvOrMovie.String(), "更新", video.TorrentName)
 		UpdateFeedVideoAndDownloadHistory(video)
 	}
@@ -213,14 +228,15 @@ func (d *Download) download(ctx context.Context, tvOrMovie types.VideoType, f ge
 
 var ErrVideoIsNil = errors.New("video is nil")
 
-// aria2Download 通过aria2下载
-func (d *Download) aria2Download(ctx context.Context, videos ...*types.FeedVideo) error {
+// aria2Download 通过aria2下载, 返回成功入队的视频列表
+// 单个视频添加失败(磁力无效/aria2拒绝)只记日志跳过, 不进入返回列表, 由调用方决定其状态处理
+func (d *Download) aria2Download(ctx context.Context, videos ...*types.FeedVideo) (added []*types.FeedVideo, err error) {
 	if len(videos) < 1 {
-		return ErrVideoIsNil
+		return nil, ErrVideoIsNil
 	}
 	newAria2, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
 	if err != nil {
-		return fmt.Errorf("aria2 初始化失败,err: %w", err)
+		return nil, fmt.Errorf("aria2 初始化失败,err: %w", err)
 	}
 	for _, v := range videos {
 		if v.Name == "" {
@@ -229,9 +245,10 @@ func (d *Download) aria2Download(ctx context.Context, videos ...*types.FeedVideo
 		}
 		gid, err := newAria2.DownloadByWithVideo(ctx, v, v.Magnet)
 		if err != nil {
-			log.WithCtx(ctx).Error(err)
+			log.WithCtx(ctx).Errorf("aria2 添加失败, 不标记下载状态不写历史: %s, err: %v", v.TorrentName, err)
 			continue
 		}
+		added = append(added, v)
 
 		// 如果开启了tg推送则推送
 		if config.Config().TG != nil {
@@ -249,5 +266,5 @@ func (d *Download) aria2Download(ctx context.Context, videos ...*types.FeedVideo
 
 		log.WithCtx(ctx).Infof(" 开始下载: %s. videoType: %s.  GID: %s.", v.TorrentName, v.Type, gid)
 	}
-	return nil
+	return added, nil
 }

@@ -39,52 +39,19 @@ func (m *MovieDB) GetFeedVideoByName(name string) (*types.FeedVideo, error) {
 
 // GetFeedVideoTVByNames 通过 名称 获取 feedVideo tv
 //
-//	@Description:
+//	@Description: 第1轮只查tv未下载候选; 第2/3轮回退到 download !=1 且放宽 type
+//	(可跨查到 movie 行), 中文名整轮跳过(LIKE 模糊匹配对中文名命中率低)
 //	@receiver m
 //	@param names
 //	@return videos
 //	@return err
 func (m *MovieDB) GetFeedVideoTVByNames(ctx context.Context, names ...string) ([]*types.FeedVideo, error) {
-	log.WithCtx(ctx).Debugf("开始第一次查找tv数据: %s.", names)
-	firstQuery := `name like ? and magnet!="" and  type="tv" and download=0`
-	argsFunc := func(name string) string {
-		return fmt.Sprintf("%%%s%%", name)
-	}
-	videos, err := m.findTV(ctx, names, firstQuery, argsFunc)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		return videos, nil
-	}
-
-	log.WithCtx(ctx).Debugf("开始第二次查找tv数据: %s.", names)
-	argsFunc = func(name string) string {
-		return name + "%"
-	}
-	secondQuery := `name like ? and magnet!="" and download !=1 and type="movie"`
-	videos, err = m.findTV(ctx, names, secondQuery, argsFunc)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		return videos, nil
-	}
-
-	log.WithCtx(ctx).Debugf("开始第三次查找tv数据: %s.", names)
-	argsFunc = func(name string) string {
-		return name + "%"
-	}
-	thirdQuery := `name like ? and magnet!="" and download !=1`
-	videos, err = m.findTV(ctx, names, thirdQuery, argsFunc)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		return videos, nil
-	}
-
-	return videos, ErrTVNotFound
+	suffix := func(name string) string { return name + "%" }
+	return m.searchFeedVideos(ctx, ErrTVNotFound, names,
+		feedSearchRound{query: `name like ? and magnet!="" and  type="tv" and download=0`, buildArg: func(n string) string { return "%" + n + "%" }, skipChinese: true},
+		feedSearchRound{query: `name like ? and magnet!="" and download !=1 and type="movie"`, buildArg: suffix, skipChinese: true},
+		feedSearchRound{query: `name like ? and magnet!="" and download !=1`, buildArg: suffix, skipChinese: true},
+	)
 }
 
 var (
@@ -92,23 +59,37 @@ var (
 	ErrTVNotFound     = errors.New("TV Not Found")
 )
 
-func (m *MovieDB) findTV(ctx context.Context, names []string, query string, argsFunc func(name string) string) ([]*types.FeedVideo, error) {
-	var firstVideos []*types.FeedVideo
-	log.WithCtx(ctx).Debugf("GetFeedVideoMovieByName 开始第一次查找tv数据: %s.", names)
-	for _, n := range names {
-		if tools.ContainsChinese(n) {
-			continue
+// feedSearchRound 描述一轮 feed 查找: SQL 模板 + 参数构造 + 是否跳过中文名
+type feedSearchRound struct {
+	query       string // 带 ? 占位符的 SQL
+	buildArg    func(name string) string
+	skipChinese bool
+}
+
+// searchFeedVideos 按轮次顺序查找 feed_video, 任一轮命中即返回该轮结果;
+// 全部落空时返回 notFoundErr。每个名字单独查询, 结果累积 (避免后面的查询覆盖前面的结果)。
+func (m *MovieDB) searchFeedVideos(ctx context.Context, notFoundErr error, names []string, rounds ...feedSearchRound) ([]*types.FeedVideo, error) {
+	for i, r := range rounds {
+		log.WithCtx(ctx).Debugf("第%d轮查找, 未找到时错误: %v, sql: %s, names: %v", i+1, notFoundErr, r.query, names)
+		var videos []*types.FeedVideo
+		for _, n := range names {
+			if r.skipChinese && tools.ContainsChinese(n) {
+				continue
+			}
+			log.WithCtx(ctx).Debugf("searchFeedVideos 获取数据: %s.", n)
+			var batch []*types.FeedVideo
+			result := m.db.Model(&types.FeedVideo{}).WithContext(ctx).Where(r.query, r.buildArg(n)).Find(&batch)
+			if result.Error != nil {
+				return nil, fmt.Errorf("查找失败, err:%w", result.Error)
+			}
+			videos = append(videos, batch...)
 		}
-		log.WithCtx(ctx).Debugf("findTV 获取数据: %s.", n)
-		// 每个名字单独查询, 结果累积 (避免后面的查询覆盖前面的结果)
-		var batch []*types.FeedVideo
-		result := m.db.Model(&types.FeedVideo{}).WithContext(ctx).Where(query, argsFunc(n)).Find(&batch)
-		if result.Error != nil {
-			return nil, fmt.Errorf("查找失败, err:%w", result.Error)
+		if len(videos) > 0 {
+			log.WithCtx(ctx).Debugf("第%d轮命中 种子数:%d names: %#v", i+1, len(videos), names)
+			return videos, nil
 		}
-		firstVideos = append(firstVideos, batch...)
 	}
-	return firstVideos, nil
+	return nil, notFoundErr
 }
 
 // UpdateFeedVideoDownloadByID
@@ -151,7 +132,8 @@ func (m *MovieDB) CountFeedVideo() (counts []*types.ReportCount, err error) {
 //	@return error (未命中时为 gorm.ErrRecordNotFound)
 func (m *MovieDB) FindFeedVideoByMagnet(ctx context.Context, magnet string) (*types.FeedVideo, error) {
 	var v types.FeedVideo
-	if err := m.db.WithContext(ctx).Model(&types.FeedVideo{}).Where("magnet = ?", magnet).First(&v).Error; err != nil {
+	err := m.db.WithContext(ctx).Model(&types.FeedVideo{}).Where("magnet = ?", magnet).First(&v).Error
+	if err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -193,7 +175,7 @@ func (m *MovieDB) FindFeedVideosByBTihs(ctx context.Context, hexHashes []string)
 	}
 	if len(missing) > 0 {
 		conds := make([]string, 0, len(missing)*2)
-		args := make([]interface{}, 0, len(missing)*2)
+		args := make([]any, 0, len(missing)*2)
 		for _, h := range missing {
 			// 前缀 LIKE: feed 表的磁力全部是 magnet:?xt=urn:btih:<hash>&... 标准格式,
 			// 前缀匹配比中缀 LIKE '%...%' 快几十个量级(每行 memcmp vs 子串搜索)
@@ -218,59 +200,20 @@ func (m *MovieDB) FindFeedVideosByBTihs(ctx context.Context, hexHashes []string)
 	return videos, nil
 }
 
+// GetFeedVideoMovieByNames 通过 名称 精确匹配获取 movie 的 feedVideo
+//
+//	@Description: download = 0 只查未下载候选: =3(已评估压掉) 与 =1(已下载) 不再被重新查到。
+//	原实现第1/2轮是同一SQL(仅子句顺序不同), 合并后去掉了这轮死代码
+//	@receiver m
+//	@param names
+//	@return videos
+//	@return err
 func (m *MovieDB) GetFeedVideoMovieByNames(ctx context.Context, names ...string) ([]*types.FeedVideo, error) {
-	log.WithCtx(ctx).Debugf("开始第一次查找Movie数据: %s.", names)
-	// download != 1 排除已下载的资源, 避免重复下载
-	firstQuery := `name = ? and magnet!="" and type="movie" and download != 1`
-	videos, err := m.findMovie(ctx, names, firstQuery)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		log.WithCtx(ctx).Debugf("%#v 种子数:%d", names, len(videos))
-		return videos, nil
-	}
-	log.WithCtx(ctx).Debugf("开始第二次查找Movie数据: %s.", names)
-
-	secondQuery := `name = ? and magnet!="" and download!=1 and type="movie"`
-	videos, err = m.findMovie(ctx, names, secondQuery)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		log.WithCtx(ctx).Debugf("%#v 种子数:%d", names, len(videos))
-		return videos, nil
-	}
-
-	log.WithCtx(ctx).Debugf("开始第三次查找Movie数据: %s.", names)
-	thirdQuery := `name = ? and magnet!=""`
-	videos, err = m.findMovie(ctx, names, thirdQuery)
-	if err != nil {
-		return videos, err
-	}
-	if len(videos) > 0 {
-		log.WithCtx(ctx).Debugf("%#v 种子数:%d", names, len(videos))
-		return videos, nil
-	}
-	return videos, ErrMoviesNotFound
-}
-
-func (m *MovieDB) findMovie(ctx context.Context, names []string, query string) ([]*types.FeedVideo, error) {
-	var movies []*types.FeedVideo
-	for _, n := range names {
-		//  只查找 没有下载过 && 类型为movie数据   and download=0
-		//  每个名字单独查询, 结果累积 (避免后面的查询覆盖前面的结果)
-		var batch []*types.FeedVideo
-		result := m.db.Model(&types.FeedVideo{}).WithContext(ctx).Where(query, n).Find(&batch)
-		if result.Error != nil {
-			return nil, fmt.Errorf("查找失败, err:%w", result.Error)
-		}
-		movies = append(movies, batch...)
-	}
-	if len(movies) > 0 {
-		return movies, nil
-	}
-	return movies, ErrMoviesNotFound
+	eq := func(name string) string { return name }
+	return m.searchFeedVideos(ctx, ErrMoviesNotFound, names,
+		feedSearchRound{query: `name = ? and magnet!="" and type="movie" and download = 0`, buildArg: eq},
+		feedSearchRound{query: `name = ? and magnet!="" and download=0`, buildArg: eq},
+	)
 }
 
 // CreatFeedVideo

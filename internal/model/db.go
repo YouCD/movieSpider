@@ -39,7 +39,8 @@ var (
 func NewMovieDB() *MovieDB {
 	var err error
 	once.Do(func() {
-		if err = initDatabase(); err != nil {
+		err = initDatabase()
+		if err != nil {
 			log.WithCtx(context.Background()).Error(err)
 			os.Exit(1)
 		}
@@ -48,6 +49,11 @@ func NewMovieDB() *MovieDB {
 		db,
 		cache.New(24*time.Hour, 24*time.Hour),
 	}
+}
+
+// GetDB 返回底层 gorm.DB 句柄, 供外部按需查询
+func (m *MovieDB) GetDB() *gorm.DB {
+	return m.db
 }
 
 // initDatabase 初始化数据库连接
@@ -63,7 +69,8 @@ func initDatabase() error {
 
 	// 创建数据库
 	sql := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s  CHARACTER SET utf8mb4 ", cfg.Database)
-	if err = gormDB.Exec(sql).Error; err != nil {
+	err = gormDB.Exec(sql).Error
+	if err != nil {
 		return fmt.Errorf("创建数据库失败: %w", err)
 	}
 
@@ -79,7 +86,8 @@ func initDatabase() error {
 		return fmt.Errorf("连接数据库失败: %w", err)
 	}
 
-	if err = gormDB.Set("gorm:table_options", "CHARSET=utf8mb4").AutoMigrate(&types.FeedVideo{}, &types.DownloadHistory{}, &types.TMDBVideo{}); err != nil {
+	err = gormDB.Set("gorm:table_options", "CHARSET=utf8mb4").AutoMigrate(&types.FeedVideo{}, &types.DownloadHistory{}, &types.TMDBVideo{})
+	if err != nil {
 		return fmt.Errorf("自动迁移失败: %w", err)
 	}
 
@@ -157,9 +165,9 @@ func (m *MovieDB) processFeedVideoChannel(ctx context.Context) {
 			}
 
 		case <-ctx.Done():
-			// 处理剩余的缓冲区数据 (ctx 已取消, 使用后台上下文)
+			// 处理剩余的缓冲区数据 (ctx 已取消, WithoutCancel 保留值但不继承取消)
 			if len(buffer) > 0 {
-				m.processFeedVideos(context.Background(), buffer...)
+				m.processFeedVideos(context.WithoutCancel(ctx), buffer...)
 			}
 			return
 		}
@@ -203,7 +211,8 @@ func (m *MovieDB) processFeedVideos(ctx context.Context, items ...*types.FeedVid
 		feedVideo.Complete = result.Complete
 
 		// 保存到数据库
-		if err = m.CreatFeedVideo(ctx, feedVideo); err != nil {
+		err = m.CreatFeedVideo(ctx, feedVideo)
+		if err != nil {
 			if errors.Is(err, ErrDataExist) {
 				log.WithCtx(ctx).Debugf("%s.%s err: %s", feedVideo.Web, feedVideo.Type, err)
 				continue
@@ -225,10 +234,6 @@ func formatSaveMessage(feedVideo *types.FeedVideo) string {
 		return fmt.Sprintf("%s: %s 保存完毕.", feedVideo.Web, feedVideo.Name)
 	}
 	return fmt.Sprintf("%s.%s: %s 保存完毕.", feedVideo.Web, feedVideo.Type, feedVideo.Name)
-}
-
-func (m *MovieDB) GetDB() *gorm.DB {
-	return m.db
 }
 
 func FilterVideo(feedVideoBase *types.FeedVideoBase) (*types.FeedVideo, error) {

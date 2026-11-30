@@ -13,7 +13,7 @@ import (
 type FactoryBt4g struct{}
 
 //nolint:forcetypeassert
-func (f *FactoryBt4g) CreateFeeder(args ...interface{}) *BT4g {
+func (f *FactoryBt4g) CreateFeeder(args ...any) *BT4g {
 	name := args[0].(string)
 	resolution := args[1].(types.Resolution)
 	parse, err := url.Parse(urlBt4g)

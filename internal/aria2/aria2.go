@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,9 @@ type Aria2 struct {
 	deadSeeds map[string]*deadSeedRecord
 	mtx       sync.Mutex
 }
+
+// ErrAria2LabelNotFound 未找到对应 label 的 aria2 配置
+var ErrAria2LabelNotFound = errors.New("未找到对应 label 的 aria2 配置")
 
 // deadSeedRecord 单个任务的死种判定状态
 type deadSeedRecord struct {
@@ -65,15 +69,19 @@ func NewAria2(label string) (*Aria2, error) {
 		client, err := rpc.New(context.Background(), URL, v.Token, 0, nil)
 		if err != nil {
 			log.WithCtx(context.Background()).Error(err)
-			return nil, err
+			return nil, fmt.Errorf("创建 aria2 客户端: %w", err)
 		}
-		marshal, _ := json.Marshal(config.Config().Aria2cList)
-		log.WithCtx(context.Background()).Debug(string(marshal))
+		marshal, err := json.Marshal(config.Config().Aria2cList)
+		if err != nil {
+			log.WithCtx(context.Background()).Errorf("序列化 aria2 配置失败: %v", err)
+		} else {
+			log.WithCtx(context.Background()).Debug(string(marshal))
+		}
 		c := &Aria2{aria2Client: client, downloadTask: make(map[string]*types.FeedVideo), deadSeeds: make(map[string]*deadSeedRecord)}
 		aria2Clients[label] = c
 		return c, nil
 	}
-	return nil, fmt.Errorf("未找到 label 为 %s 的 aria2 配置", label)
+	return nil, fmt.Errorf("%w: %s", ErrAria2LabelNotFound, label)
 }
 
 // DownloadByURL
@@ -146,33 +154,14 @@ func (a *Aria2) DownloadByWithVideo(ctx context.Context, v *types.FeedVideo, url
 	}
 	a.AddDownloadTask(v, gid)
 	//  将下载信息存储到数据库中
+	//  updateSeasonInfo 是尽力而为的附属操作(更新季状态), 它的失败不代表磁力添加失败;
+	//  若把它的错带出去, 调用方会误判为"aria2 添加失败"而跳过 download=1 标记, 破坏 B1 契约。
+	//  因此这里只记日志, 显式返回 gid + nil, 保住"添加成功即标记"的语义。
 	err = a.updateSeasonInfo(ctx, v)
 	if err != nil {
 		log.WithCtx(ctx).Error(err)
 	}
-	return
-}
-
-func (a *Aria2) updateSeasonInfo(ctx context.Context, v *types.FeedVideo) error {
-	db := model.NewMovieDB()
-	video, err := db.FetchOneTMDBVideoByImdbID(ctx, v.ImdbID)
-	if err != nil {
-		return err
-	}
-	var info []*types.SeasonInfo
-	if err = json.Unmarshal([]byte(video.SeasonInfo), &info); err != nil {
-		return err
-	}
-
-	for _, seasonInfo := range info {
-		if seasonInfo.S == v.Season && seasonInfo.E == v.Episode {
-			seasonInfo.Status = "download"
-			break
-		}
-	}
-	marshal, _ := json.Marshal(info)
-	video.SeasonInfo = string(marshal)
-	return db.UpdateTMDBVideo(ctx, video)
+	return gid, nil
 }
 
 // List
@@ -223,7 +212,7 @@ func (a *Aria2) RemoveTask(gid string) error {
 	if err != nil {
 		// 如果删除活动任务失败，尝试删除已完成任务的记录
 		_, err = a.aria2Client.RemoveDownloadResult(gid)
-		return err
+		return fmt.Errorf("RemoveDownloadResult: %w", err)
 	}
 	return nil
 }
@@ -235,7 +224,7 @@ func (a *Aria2) ForceRemoveTask(gid string) error {
 	if err != nil {
 		// 如果删除活动任务失败，尝试删除已完成任务的记录
 		_, err = a.aria2Client.RemoveDownloadResult(gid)
-		return err
+		return fmt.Errorf("RemoveDownloadResult: %w", err)
 	}
 	return nil
 }
@@ -283,9 +272,9 @@ func getFile(info rpc.StatusInfo) string {
 	var filename string
 	for _, f := range info.Files {
 		// 处理 METADATA 类型的文件（磁力链接下载的种子）
-		if strings.HasPrefix(f.Path, "[METADATA]") {
+		if path, ok := strings.CutPrefix(f.Path, "[METADATA]"); ok {
 			// 提取 METADATA 后面的内容作为文件名
-			filename = strings.TrimPrefix(f.Path, "[METADATA]")
+			filename = path
 			continue
 		}
 		s := strings.Split(f.Path, "/")
@@ -314,9 +303,7 @@ func (a *Aria2) GetDownloadTask() map[string]*types.FeedVideo {
 	a.mtx.Lock()
 	defer a.mtx.Unlock()
 	tasks := make(map[string]*types.FeedVideo, len(a.downloadTask))
-	for k, v := range a.downloadTask {
-		tasks[k] = v
-	}
+	maps.Copy(tasks, a.downloadTask)
 	return tasks
 }
 
@@ -515,7 +502,8 @@ func (a *Aria2) ScanDeadSeeds(ctx context.Context) {
 		switch {
 		case count == 3:
 			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 连续 %d 次判定死种, 执行暂停", t.gid, t.video.Name, count)
-			if _, err := a.aria2Client.Pause(t.gid); err != nil {
+			_, err := a.aria2Client.Pause(t.gid)
+			if err != nil {
 				log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 暂停失败: %v", t.gid, t.video.Name, err)
 			} else {
 				a.mtx.Lock()
@@ -526,7 +514,8 @@ func (a *Aria2) ScanDeadSeeds(ctx context.Context) {
 		case count >= 4:
 			if completed == 0 {
 				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 第 %d 次判定死种且从未有下载进度(completed=0), 执行删除释放活动位", t.gid, t.video.Name, count)
-				if _, err := a.aria2Client.Remove(t.gid); err != nil {
+				_, err := a.aria2Client.Remove(t.gid)
+				if err != nil {
 					log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 删除失败: %v", t.gid, t.video.Name, err)
 				} else {
 					a.mtx.Lock()
@@ -566,7 +555,8 @@ func (a *Aria2) ResyncDownloadTasks(ctx context.Context) (int, error) {
 	// 不再逐 gid 调 TellStatus —— aria2 守护进程负载高时单次 RPC 可达分钟级, N+1 调用会把 resync 拖到数小时
 	track := func(info *rpc.StatusInfo) bool {
 		gid := info.Gid
-		if c, err := strconv.ParseInt(info.CompletedLength, 10, 64); err == nil {
+		c, err := strconv.ParseInt(info.CompletedLength, 10, 64)
+		if err == nil {
 			completedByGid[gid] = c
 		}
 		a.mtx.Lock()
@@ -665,6 +655,42 @@ func (a *Aria2) ResyncDownloadTasks(ctx context.Context) (int, error) {
 	return resynced, nil
 }
 
+// updateSeasonInfo 把已下载的单集在 TMDBVideo.SeasonInfo 里标记为 download(尽力而为的附属操作)
+func (a *Aria2) updateSeasonInfo(ctx context.Context, v *types.FeedVideo) error {
+	db := model.NewMovieDB()
+	video, err := db.FetchOneTMDBVideoByImdbID(ctx, v.ImdbID)
+	if err != nil {
+		return fmt.Errorf("获取 TMDB 视频: %w", err)
+	}
+	// 电影没有季信息, SeasonInfo 是空串; 对空串做 json.Unmarshal 会报
+	// "unexpected end of JSON input", 直接跳过即可。
+	if video.SeasonInfo == "" {
+		return nil
+	}
+	var info []*types.SeasonInfo
+	err = json.Unmarshal([]byte(video.SeasonInfo), &info)
+	if err != nil {
+		return fmt.Errorf("解析季信息: %w", err)
+	}
+
+	for _, seasonInfo := range info {
+		if seasonInfo.S == v.Season && seasonInfo.E == v.Episode {
+			seasonInfo.Status = "download"
+			break
+		}
+	}
+	marshal, err := json.Marshal(info)
+	if err != nil {
+		return fmt.Errorf("序列化季信息: %w", err)
+	}
+	video.SeasonInfo = string(marshal)
+	err = db.UpdateTMDBVideo(ctx, video)
+	if err != nil {
+		return fmt.Errorf("更新 TMDB 视频: %w", err)
+	}
+	return nil
+}
+
 // completedHandler
 //
 //	@Description: 处理已完成的文件
@@ -707,15 +733,15 @@ func (a *Aria2) completedHandler(sessionInfo []rpc.StatusInfo) []*types.ReportCo
 		case "error":
 			if v.ErrorMessage != "" {
 				errorMsg = v.ErrorMessage
-				completedStr = fmt.Sprintf("错误: %s", v.ErrorMessage)
+				completedStr = "错误: " + v.ErrorMessage
 			} else {
-				errorMsg = fmt.Sprintf("code: %s", v.ErrorCode)
-				completedStr = fmt.Sprintf("错误(code: %s)", v.ErrorCode)
+				errorMsg = "code: " + v.ErrorCode
+				completedStr = "错误(code: " + v.ErrorCode
 			}
 		case "paused":
-			completedStr = fmt.Sprintf("已暂停 %s", completedStr)
+			completedStr = "已暂停 " + completedStr
 		case "waiting":
-			completedStr = fmt.Sprintf("等待中 %s", completedStr)
+			completedStr = "等待中 " + completedStr
 		case "removed":
 			completedStr = "已移除"
 		}

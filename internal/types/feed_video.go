@@ -39,10 +39,10 @@ type FeedVideo struct {
 	Timestamp int64  `gorm:"column:timestamp;type:bigint(11);comment:修改创建时间;NOT NULL" json:"timestamp"`
 	// UpdateTime 由数据库端维护 (DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP), 代码不写入
 	UpdateTime time.Time `gorm:"column:update_time;type:datetime;not null;default:CURRENT_TIMESTAMP;comment:更新时间" json:"update_time"`
-	ImdbID    string `gorm:"column:imdb_id;type:varchar(255);comment:imdbID;NOT NULL" json:"imdb_id"`
-	Season    int    `gorm:"column:season;type:int(11);comment:季;default:0" json:"season"`
-	Episode   int    `gorm:"column:episode;type:int(11);comment:集;default:0" json:"episode"`
-	Complete  bool   `gorm:"column:complete;type:tinyint(1);comment:是否完成;default:0" json:"complete"`
+	ImdbID     string    `gorm:"column:imdb_id;type:varchar(255);comment:imdbID;NOT NULL" json:"imdb_id"`
+	Season     int       `gorm:"column:season;type:int(11);comment:季;default:0" json:"season"`
+	Episode    int       `gorm:"column:episode;type:int(11);comment:集;default:0" json:"episode"`
+	Complete   bool      `gorm:"column:complete;type:tinyint(1);comment:是否完成;default:0" json:"complete"`
 }
 
 func (f *FeedVideo) TableName() string {
@@ -109,11 +109,10 @@ func (f *FeedVideo) Convert2DownloadHistory() *DownloadHistory {
 // 兼容 xt=urn:btih:<40位hex> 与 xt=urn:btih:<32位base32> 两种形式, 其他形式返回空串
 func BTihFromMagnet(magnet string) string {
 	const marker = "urn:btih:"
-	idx := strings.Index(magnet, marker)
-	if idx == -1 {
+	_, rest, found := strings.Cut(magnet, marker)
+	if !found {
 		return ""
 	}
-	rest := magnet[idx+len(marker):]
 	if i := strings.IndexAny(rest, "& \t"); i != -1 {
 		rest = rest[:i]
 	}
@@ -127,7 +126,8 @@ func BTihFromMagnet(magnet string) string {
 		return rest
 	}
 	if len(rest) == 32 {
-		if b, err := base32.StdEncoding.DecodeString(strings.ToUpper(rest)); err == nil && len(b) == 20 {
+		b, err := base32.StdEncoding.DecodeString(strings.ToUpper(rest))
+		if err == nil && len(b) == 20 {
 			return hex.EncodeToString(b)
 		}
 	}

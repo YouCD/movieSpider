@@ -3,9 +3,11 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // HasWatchProviders 检查是否有可用的观看提供商
@@ -33,32 +35,31 @@ func HasWatchProviders(providers *WatchProvidersResponse) bool {
 	return false
 }
 
+// ErrNon200Status TMDB API 返回非 200 状态码
+var ErrNon200Status = errors.New("non-200 status code")
+
 func (c *Client) fmtOptions(urlOptions map[string]string) string {
-	options := ""
+	var options strings.Builder
 	if len(urlOptions) > 0 {
 		for key, value := range urlOptions {
-			options += fmt.Sprintf(
-				"&%s=%s",
-				key,
-				url.QueryEscape(value),
-			)
+			fmt.Fprintf(&options, "&%s=%s", key, url.QueryEscape(value))
 		}
 	}
-	return options
+	return options.String()
 }
 
 func (c *Client) get(ctx context.Context, url string, data any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return fmt.Errorf("could not fetch the url: %s", err)
+		return fmt.Errorf("could not fetch the url: %w", err)
 	}
-	req.Header.Add("content-type", "application/json;charset=utf-8")
+	req.Header.Add("Content-Type", "application/json;charset=utf-8")
 	if c.bearerToken != "" {
 		req.Header.Add("Authorization", "Bearer "+c.bearerToken)
 	}
 	res, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("could not fetch the url: %w", err)
 	}
 	defer res.Body.Close()
 
@@ -66,10 +67,11 @@ func (c *Client) get(ctx context.Context, url string, data any) error {
 		return nil
 	}
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("non-200 status code: %s", res.Status)
+		return fmt.Errorf("%w: %s", ErrNon200Status, res.Status)
 	}
-	if err = json.NewDecoder(res.Body).Decode(data); err != nil {
-		return fmt.Errorf("could not decode the data: %s", err)
+	err = json.NewDecoder(res.Body).Decode(data)
+	if err != nil {
+		return fmt.Errorf("could not decode the data: %w", err)
 	}
 	return nil
 }

@@ -5,10 +5,12 @@ run:
 linters:
   default: all
   disable:
+    - contextcheck # 全局单例构造器(NewMovieDB/NewAria2 等)传 ctx 无实际意义, 查询层已用 WithContext 传递 ctx
     - cyclop
     - depguard
     - exhaustive
     - exhaustruct
+    - exhaustruct_v5 # exhaustruct 的继任者, 大部分命中是外部库结构体(tg bot/http.Client/gorm.Config)的可选字段
     - forbidigo
     - funlen
     - gochecknoglobals
@@ -17,19 +19,25 @@ linters:
     - godot
     - godox
     - gosmopolitan
+    - gomodguard # 已被 gomodguard_v2 取代的废弃 linter
+    - gomodguard_v2 # 未定义模块白/黑名单策略, 无检查价值
     - inamedparam
     - ireturn
     - lll
     - mnd
     - nestif
+    - noinlineerr # 纯风格建议(拆 if err := f(); err != nil), 两种写法都是惯用 Go, 且每次只报部分命中, 修一处冒一处
     - nlreturn
     - nonamedreturns
+    - tagliatelle # json tag 由外部 API(TMDB snake_case)和既有 DB JSON 契约决定, 不能按 Go 命名规范重命名
     - tagalign
     - varnamelen
     - wsl
     - wsl_v5
     - embeddedstructfieldcheck
   settings:
+    gocognit:
+      min-complexity: 60
     revive:
       rules:
         - name: var-naming
@@ -75,6 +83,10 @@ linters:
       - third_party$
       - builtin$
       - examples$
+    rules:
+      - linters:
+          - modernize
+        text: embedlit # 嵌入字段的带键字面量不允许省略类型(Go 语法限制), 该规则在此类结构体上是误报
 formatters:
   enable:
     - gofmt

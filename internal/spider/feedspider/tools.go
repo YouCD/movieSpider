@@ -15,10 +15,8 @@ func fetchMagnetDownLoad(ctx context.Context, baseFeeder BaseFeeder, selector st
 	var wg sync.WaitGroup
 	var videos2 []*types.FeedVideoBase
 	for _, video := range videos {
-		wg.Add(1)
 		//nolint:noctx
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			resp, err := baseFeeder.HTTPClientDynamic(ctx).Get(video.TorrentURL)
 			if err != nil {
 				log.WithCtx(ctx).Errorf("%s.%s %s http request url is %s, error:%s", baseFeeder.web, video.Type, video.TorrentName, video.TorrentURL, err)
@@ -35,7 +33,7 @@ func fetchMagnetDownLoad(ctx context.Context, baseFeeder BaseFeeder, selector st
 				video.Magnet = strings.ReplaceAll(val, "\n        ", "")
 				videos2 = append(videos2, video)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return videos2

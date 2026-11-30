@@ -43,7 +43,7 @@ func SearchMovieHandler(service *MovieService) func(ctx context.Context, request
 		}
 
 		if len(results) == 0 {
-			return mcp.NewToolResultText(fmt.Sprintf("未找到电影: %s", movieName)), nil
+			return mcp.NewToolResultText("未找到电影: " + movieName), nil
 		}
 
 		return jsonToolResult(results), nil
@@ -66,7 +66,7 @@ func SearchTVHandler(service *MovieService) func(ctx context.Context, request mc
 		}
 
 		if len(results) == 0 {
-			return mcp.NewToolResultText(fmt.Sprintf("未找到电视剧: %s", tvName)), nil
+			return mcp.NewToolResultText("未找到电视剧: " + tvName), nil
 		}
 
 		return jsonToolResult(results), nil
@@ -83,13 +83,15 @@ func DownloadVideoHandler(service *MovieService) func(ctx context.Context, reque
 		videoID := request.GetInt("video_id", 0)
 		videoName := request.GetString("video_name", "")
 
-		if videoID > 0 {
+		switch {
+		case videoID > 0:
 			// 通过ID下载
+			//nolint:gosec // G115: MCP 工具入参 video_id 为正整数 ID, int32 安全
 			result, err = service.DownloadVideoByID(ctx, int32(videoID))
-		} else if videoName != "" {
+		case videoName != "":
 			// 通过名称下载
 			result, err = service.DownloadVideoByName(ctx, videoName)
-		} else {
+		default:
 			return mcp.NewToolResultError("请提供 video_id 或 video_name 参数"), nil
 		}
 
@@ -177,7 +179,8 @@ func RemoveDownloadHandler(service *MovieService) func(ctx context.Context, requ
 		force := request.GetBool("force", false)
 
 		// 删除任务
-		if err := service.RemoveDownloadTask(ctx, gid, force); err != nil {
+		err := service.RemoveDownloadTask(ctx, gid, force)
+		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("删除下载任务失败: %v", err)), nil
 		}
 
