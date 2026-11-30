@@ -18,51 +18,20 @@ func Test_aria2_DownloadList(t *testing.T) {
 	newAria2, err := NewAria2(config.Config().Downloader.Aria2Label)
 	if err != nil {
 		t.Error(err)
+		return
 	}
-	//v := &types.DouBanVideo{
-	//	ID:        99119,
-	//	Names:     `["阿凡达3：带种者111","Avatar:The.Seed.Bearer11"]`,
-	//	DoubanID:  "878",
-	//	ImdbID:    "444444444",
-	//	RowData:   "444444444",
-	//	Timestamp: 0,
-	//	Type:      "444444444",
-	//	Playable:  "三21问问是岁",
-	//}
-	//
-	//newAria2.AddDownloadTask(v, "b26721bb7071c8c6")
-	////newAria2.AddDownloadTask(v, "89e9fc2f333d2830")
-	//subscribeCh := newAria2.Subscribe()
-	//for complete := range subscribeCh {
-	//	fmt.Println(complete)
-	//}
-	//go downloadCompleteNotify()
-	//
-	//tick := time.Tick(time.Second * 10)
-	//
-	//for {
-	//	//subscribeCh := newAria2.Subscribe()
-	//
-	//	select {
-	//	case <-tick:
-	//		fmt.Println("添加", "c611bb47ac6673eb")
-	//		newAria2.AddDownloadTask(v, "c611bb47ac6673eb")
-	//		//case v := <-subscribeCh:
-	//		//	fmt.Println("subscribe", v)
-	//	}
-	//}
-	//url := `magnet:?xt=urn:btih:0ceaa977f733050a60c0164488f70fdad14ac4d9&dn=Extraction.2.2023.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-FLUX&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=udp%3A%2F%2F9.rarbg.to%3A2740%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.pirateparty.gr%3A6969%2Fannounce&tr=udp%3A%2F%2Fopentor.org%3A2710%2Fannounce&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.si%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.tracker.cl%3A1337%2Fannounce&tr=udp%3A%2F%2Ftracker.cyberia.is%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.moeking.me%3A6969%2Fannounce&tr=udp%3A%2F%2F9.rarbg.me%3A2740%2Fannounce&tr=udp%3A%2F%2F9.rarbg.to%3A2790%2Fannounce`
-	urls := []string{
-		`http://z9.shunchangjc.com:8080/110/%E7%BA%A2%E8%89%B2%E8%AD%A6%E6%88%922%E6%A0%B8%E6%88%98%E4%BA%893.0%E4%B9%8B%E9%A3%8E%E4%BA%91%E5%86%8D%E8%B5%B7.rar?tk=UmNzATY1MjN5IzN0IjYmVmM4QWO4Q2NjBzYwQjYhNGN852b852Yu42dvR2cyxXMzUTNwYDOwcTM`,
+	// 动态取当前活动任务, 不再依赖硬编码 gid(任务随时可能被删)
+	infos, err := newAria2.List()
+	if err != nil {
+		t.Error(err)
+		return
 	}
-	for _, url := range urls {
-
-		gid, err := newAria2.DownloadByMagnet(url)
-		if err != nil {
-			t.Error(err)
-		}
-		fmt.Println("gidgidgidgid             ", gid)
-
+	if len(infos) == 0 {
+		t.Skip("当前无活动任务")
+	}
+	for _, info := range infos {
+		fmt.Printf("GID:%s 状态:%s 完成:%s/%s 下载速度:%s\n",
+			info.Gid, info.Status, info.CompletedLength, info.TotalLength, info.DownloadSpeed)
 	}
 }
 
@@ -82,15 +51,26 @@ func Test_aria2_CompletedFiles(t *testing.T) {
 }
 
 func Test_aria2_getAllActiveGID(t *testing.T) {
-	// 03b5a009333b8158 种子
-	// 90d7c6958629d5a0 磁力
+	// 动态取第一个活动任务, 不再依赖硬编码 gid(任务随时可能被删)
 	newAria2, err := NewAria2(config.Config().Downloader.Aria2Label)
 	if err != nil {
 		t.Error(err)
+		return
 	}
-	info, err := newAria2.aria2Client.TellStatus("187a69be1bfeec9e", "files", "gid", "status", "errorMessage", "belongsTo", "following", "followedBy")
+	infos, err := newAria2.List()
 	if err != nil {
 		t.Error(err)
+		return
+	}
+	if len(infos) == 0 {
+		t.Skip("当前无活动任务")
+	}
+	gid := infos[0].Gid
+	fmt.Println("动态取到活动任务 gid:", gid)
+	info, err := newAria2.aria2Client.TellStatus(gid, "files", "gid", "status", "errorMessage", "belongsTo", "following", "followedBy")
+	if err != nil {
+		t.Error(err)
+		return
 	}
 	fmt.Println(info.Files)
 	fmt.Println(info.Status)

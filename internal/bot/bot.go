@@ -37,11 +37,14 @@ type TGBot struct {
 	botToken string
 	IDs      []int
 	bot      *bot.Bot
-	mtx      sync.Mutex
+	// botMtx 保护 bot 客户端的创建状态, 与 t.mtx(通知发送串行化)分离, 避免发送路径重入时死锁
+	botMtx sync.Mutex
+	mtx    sync.Mutex
 }
 
-// NewTgBot 创建一个TGBot实例
-// 创建失败时返回 nil, 调用方需要判空
+// NewTgBot 创建一个TGBot实例。
+// TG 客户端创建失败(网络/代理异常)时也返回可用实例, StartBot 会在后台自动重试;
+// aria2 下载追踪和通知流水线不再受 TG 可用性影响
 func NewTgBot(botToken string, tgIDs []int) *TGBot {
 	if tgBotClient != nil {
 		return tgBotClient
@@ -52,7 +55,22 @@ func NewTgBot(botToken string, tgIDs []int) *TGBot {
 		return tgBotClient
 	}
 
-	ctx := context.Background()
+	t := &TGBot{botToken: botToken, IDs: tgIDs}
+	t.tryCreateBot(context.Background())
+	return t
+}
+
+// tryCreateBot 尝试创建并启动 TG 客户端(幂等, 重复调用安全)。
+// 返回客户端当前是否可用; 失败时由调用方决定重试策略
+//
+//nolint:dupl
+func (t *TGBot) tryCreateBot(ctx context.Context) bool {
+	t.botMtx.Lock()
+	defer t.botMtx.Unlock()
+	if t.bot != nil {
+		return true
+	}
+
 	opts := []bot.Option{}
 
 	if config.Config().Global.ProxyURL != "" {
@@ -61,16 +79,50 @@ func NewTgBot(botToken string, tgIDs []int) *TGBot {
 		opts = append(opts, bot.WithHTTPClient(time.Second*60, client))
 	}
 
-	b, err := bot.New(botToken, opts...)
+	b, err := bot.New(t.botToken, opts...)
 	if err != nil {
-		log.WithCtx(ctx).Errorf("创建 TG bot 失败: %v", err)
-		return nil
+		log.WithCtx(ctx).Errorf("创建 TG bot 失败: %v (后台自动重试中)", err)
+		return false
+	}
+	t.bot = b
+
+	// 获取 bot 信息
+	me, err := b.GetMe(ctx)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("获取 bot 信息失败: %v", err)
+	} else {
+		log.WithCtx(ctx).Infof("TG bot 就绪, Authorized on account %s", me.Username)
 	}
 
-	tgBotClient = &TGBot{
-		botToken: botToken, IDs: tgIDs, bot: b,
+	// 注册命令处理器
+	b.RegisterHandler(bot.HandlerTypeMessageText, CMDReportDownload, bot.MatchTypeCommand, t.handleReportDownloadHandler)
+	b.RegisterHandler(bot.HandlerTypeMessageText, CMDReportFeedVideos, bot.MatchTypeCommand, t.handleReportFeedVideosHandler)
+	b.RegisterHandler(bot.HandlerTypeMessageText, CMDMoveDownload, bot.MatchTypeCommand, t.handleMovieDownloadHandler)
+
+	// 启动 bot。Start 是阻塞式更新轮询循环, 必须独立 goroutine 跑,
+	// 否则调用方(NewTgBot 在 core.Start 里是同步调用)会被永久卡住
+	go b.Start(ctx)
+	return true
+}
+
+// sendWithBot TG 客户端可用时执行 sendFn;
+// 未就绪时尝试创建一次(不阻塞等待), 仍失败则把通知内容完整写入 ERROR 日志, 保证通知不静默丢失
+func (t *TGBot) sendWithBot(ctx context.Context, what string, sendFn func(b *bot.Bot) error) {
+	t.botMtx.Lock()
+	b := t.bot
+	t.botMtx.Unlock()
+	if b == nil {
+		if !t.tryCreateBot(ctx) {
+			log.WithCtx(ctx).Errorf("TG bot 不可用, 通知未发送: %s", what)
+			return
+		}
+		t.botMtx.Lock()
+		b = t.bot
+		t.botMtx.Unlock()
 	}
-	return tgBotClient
+	if err := sendFn(b); err != nil {
+		log.WithCtx(ctx).Error(err)
+	}
 }
 
 type notifyType int
@@ -79,11 +131,12 @@ const (
 	notifyTypeDownload notifyType = iota + 1
 	notifyTypeDownloadComplete
 	notifyTypeDatePublished
+	notifyTypeDownloadFailed // 下载失败(aria2 状态 error)通知
 )
 
-// StartBot 启动bot
-//
-//nolint:gocognit
+// StartBot 启动bot。
+// 三条通知流水线(下载/上映/下载完毕, 含 aria2 追踪表重建)无条件启动;
+// TG 客户端创建失败只影响消息投递, 后台每 30 秒自动重试直到成功
 func (t *TGBot) StartBot(ctx context.Context) {
 	// 发送通知 下载 通知
 	t.downloadNotify(ctx)
@@ -92,21 +145,23 @@ func (t *TGBot) StartBot(ctx context.Context) {
 	// 发送通知 下载完毕 通知
 	t.downloadCompleteNotify(ctx)
 
-	// 获取 bot 信息
-	me, err := t.bot.GetMe(ctx)
-	if err != nil {
-		log.WithCtx(ctx).Errorf("获取 bot 信息失败: %v", err)
-	} else {
-		log.WithCtx(ctx).Infof("Authorized on account %s", me.Username)
+	// TG 客户端未就绪时(代理/网络异常), 后台每 30 秒重试, 恢复后通知自动恢复
+	if !t.tryCreateBot(ctx) {
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					if t.tryCreateBot(ctx) {
+						return
+					}
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
 	}
-
-	// 注册命令处理器
-	t.bot.RegisterHandler(bot.HandlerTypeMessageText, CMDReportDownload, bot.MatchTypeCommand, t.handleReportDownloadHandler)
-	t.bot.RegisterHandler(bot.HandlerTypeMessageText, CMDReportFeedVideos, bot.MatchTypeCommand, t.handleReportFeedVideosHandler)
-	t.bot.RegisterHandler(bot.HandlerTypeMessageText, CMDMoveDownload, bot.MatchTypeCommand, t.handleMovieDownloadHandler)
-
-	// 启动 bot
-	t.bot.Start(ctx)
 }
 
 // handleReportDownloadHandler 处理下载报告命令
@@ -194,16 +249,16 @@ func (t *TGBot) handleMovieDownloadHandler(ctx context.Context, b *bot.Bot, upda
 // sendReplyMessage 发送回复消息
 func (t *TGBot) sendReplyMessage(chatID int64, messageID int, text string) {
 	ctx := context.Background()
-	_, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{
-		ChatID: chatID,
-		Text:   text,
-		ReplyParameters: &models.ReplyParameters{
-			MessageID: messageID,
-		},
+	t.sendWithBot(ctx, "回复消息: "+text, func(b *bot.Bot) error {
+		_, err := b.SendMessage(ctx, &bot.SendMessageParams{
+			ChatID: chatID,
+			Text:   text,
+			ReplyParameters: &models.ReplyParameters{
+				MessageID: messageID,
+			},
+		})
+		return err
 	})
-	if err != nil {
-		log.WithCtx(ctx).Error(err)
-	}
 }
 
 // truncateString 截断字符串到指定长度
@@ -218,15 +273,19 @@ func truncateString(s string, maxLen int) string {
 // SendStrMsg 发送字符串消息
 func (t *TGBot) SendStrMsg(msg string) {
 	ctx := context.Background()
-	for _, id := range t.IDs {
-		_, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{
-			ChatID: int64(id),
-			Text:   msg,
-		})
-		if err != nil {
-			log.WithCtx(ctx).Error(err)
+	t.sendWithBot(ctx, "文本消息: "+msg, func(b *bot.Bot) error {
+		var lastErr error
+		for _, id := range t.IDs {
+			if _, err := b.SendMessage(ctx, &bot.SendMessageParams{
+				ChatID: int64(id),
+				Text:   msg,
+			}); err != nil {
+				log.WithCtx(ctx).Error(err)
+				lastErr = err
+			}
 		}
-	}
+		return lastErr
+	})
 }
 
 // inArray 判断数组中是否存在某个值
@@ -292,17 +351,35 @@ func (t *TGBot) downloadCompleteNotify(ctx context.Context) {
 			log.WithCtx(context.Background()).Error(err)
 			return
 		}
+		// 进程重启后内存任务表丢失, 从 aria2 活动/等待队列重建, 恢复下载完成/失败通知
+		// resync 是慢操作(逐 gid RPC + 一次全表扫描), 后台执行, 不阻塞下面的订阅循环
+		go func() {
+			if n, err := aria2Server.ResyncDownloadTasks(ctx); err != nil {
+				log.WithCtx(ctx).Errorf("ResyncDownloadTasks 失败: %v", err)
+			} else {
+				log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复 %d 个下载任务的通知追踪", n)
+			}
+		}()
 		ticker := time.NewTicker(time.Second)
+		// 死种扫描: 每 15 分钟一次, 只扫自己发出的任务, 连续 3 次死种暂停, 第 4 次且无进度删除
+		deadSeedTicker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
+		defer deadSeedTicker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				completedVideos := aria2Server.Subscribe()
 				for _, video := range completedVideos {
 					t.mtx.Lock()
-					t.SendDatePublishedOrDownloadMsg(ctx, video, notifyTypeDownloadComplete)
+					if video.Failed {
+						t.SendDatePublishedOrDownloadMsg(ctx, video, notifyTypeDownloadFailed)
+					} else {
+						t.SendDatePublishedOrDownloadMsg(ctx, video, notifyTypeDownloadComplete)
+					}
 					t.mtx.Unlock()
 				}
+			case <-deadSeedTicker.C:
+				aria2Server.ScanDeadSeeds(ctx)
 			case <-ctx.Done():
 				return
 			}

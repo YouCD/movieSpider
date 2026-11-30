@@ -8,6 +8,24 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
+// jsonToolResult 将结果序列化为紧凑 JSON 作为工具返回内容
+// 只回 JSON 一份, 避免"人类可读文本+JSON"双份冗余浪费 LLM token
+func jsonToolResult(v any) *mcp.CallToolResult {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("序列化结果失败: %v", err))
+	}
+	return mcp.NewToolResultText(string(data))
+}
+
+// watchlistPage 收藏列表分页结果
+type watchlistPage struct {
+	Page         int             `json:"page"`
+	TotalPages   int             `json:"total_pages"`
+	TotalResults int             `json:"total_results"`
+	Items        []WatchlistItem `json:"items"`
+}
+
 // SearchMovieHandler 搜索电影工具处理函数
 func SearchMovieHandler(service *MovieService) func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -28,23 +46,7 @@ func SearchMovieHandler(service *MovieService) func(ctx context.Context, request
 			return mcp.NewToolResultText(fmt.Sprintf("未找到电影: %s", movieName)), nil
 		}
 
-		// 格式化输出结果
-		var output string
-		output = fmt.Sprintf("找到 %d 个搜索结果:\n\n", len(results))
-		for i, r := range results {
-			output += fmt.Sprintf("%d. ID: %d\n", i+1, r.ID)
-			output += fmt.Sprintf("   名称: %s\n", r.Name)
-			output += fmt.Sprintf("   种子名: %s\n", r.TorrentName)
-			output += fmt.Sprintf("   分辨率: %s\n", r.Resolution)
-			output += fmt.Sprintf("   类型: %s\n", r.Type)
-			output += fmt.Sprintf("   来源: %s\n\n", r.Web)
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(results, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(results), nil
 	}
 }
 
@@ -67,23 +69,7 @@ func SearchTVHandler(service *MovieService) func(ctx context.Context, request mc
 			return mcp.NewToolResultText(fmt.Sprintf("未找到电视剧: %s", tvName)), nil
 		}
 
-		// 格式化输出结果
-		var output string
-		output = fmt.Sprintf("找到 %d 个搜索结果:\n\n", len(results))
-		for i, r := range results {
-			output += fmt.Sprintf("%d. ID: %d\n", i+1, r.ID)
-			output += fmt.Sprintf("   名称: %s\n", r.Name)
-			output += fmt.Sprintf("   种子名: %s\n", r.TorrentName)
-			output += fmt.Sprintf("   分辨率: %s\n", r.Resolution)
-			output += fmt.Sprintf("   类型: %s\n", r.Type)
-			output += fmt.Sprintf("   来源: %s\n\n", r.Web)
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(results, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(results), nil
 	}
 }
 
@@ -93,10 +79,9 @@ func DownloadVideoHandler(service *MovieService) func(ctx context.Context, reque
 		var result *DownloadResult
 		var err error
 
-		// 检查参数优先级：video_id > video_name > magnet
+		// 检查参数优先级：video_id > video_name
 		videoID := request.GetInt("video_id", 0)
 		videoName := request.GetString("video_name", "")
-		magnet := request.GetString("magnet", "")
 
 		if videoID > 0 {
 			// 通过ID下载
@@ -104,11 +89,8 @@ func DownloadVideoHandler(service *MovieService) func(ctx context.Context, reque
 		} else if videoName != "" {
 			// 通过名称下载
 			result, err = service.DownloadVideoByName(ctx, videoName)
-		} else if magnet != "" {
-			// 通过磁力链接下载
-			result, err = service.DownloadByMagnet(ctx, magnet)
 		} else {
-			return mcp.NewToolResultError("请提供 video_id、video_name 或 magnet 参数"), nil
+			return mcp.NewToolResultError("请提供 video_id 或 video_name 参数"), nil
 		}
 
 		if err != nil {
@@ -119,19 +101,27 @@ func DownloadVideoHandler(service *MovieService) func(ctx context.Context, reque
 			return mcp.NewToolResultError(result.Message), nil
 		}
 
-		// 格式化输出结果
-		output := fmt.Sprintf("✅ %s\n\n", result.Message)
-		output += fmt.Sprintf("视频名称: %s\n", result.MovieName)
-		if result.TorrentName != "" {
-			output += fmt.Sprintf("种子名: %s\n", result.TorrentName)
+		return jsonToolResult(result), nil
+	}
+}
+
+// DownloadByLinkHandler 链接下载工具处理函数（磁力链接 / .torrent 直链）
+func DownloadByLinkHandler(service *MovieService) func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		link := request.GetString("link", "")
+		if link == "" {
+			return mcp.NewToolResultError("请提供 link 参数"), nil
 		}
-		output += fmt.Sprintf("下载任务GID: %s\n", result.GID)
 
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(result, "", "  ")
-		output += "\n详细数据(JSON格式):\n" + string(jsonData)
+		result, err := service.DownloadByMagnet(ctx, link)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("下载失败: %v", err)), nil
+		}
+		if !result.Success {
+			return mcp.NewToolResultError(result.Message), nil
+		}
 
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(result), nil
 	}
 }
 
@@ -150,28 +140,10 @@ func DownloadProgressHandler(service *MovieService) func(ctx context.Context, re
 		}
 
 		if len(results) == 0 {
-			if gid != "" {
-				return mcp.NewToolResultText(fmt.Sprintf("未找到GID为 %s 的下载任务", gid)), nil
-			}
-			return mcp.NewToolResultText("当前没有正在进行的下载任务"), nil
+			return mcp.NewToolResultText(fmt.Sprintf("未找到GID为 %s 的下载任务", gid)), nil
 		}
 
-		// 格式化输出结果
-		var output string
-		output = fmt.Sprintf("共有 %d 个下载任务:\n\n", len(results))
-		for i, r := range results {
-			output += fmt.Sprintf("%d. GID: %s\n", i+1, r.GID)
-			output += fmt.Sprintf("   文件名: %s\n", r.FileName)
-			output += fmt.Sprintf("   状态: %s\n", r.Status)
-			output += fmt.Sprintf("   总大小: %s\n", r.TotalSize)
-			output += fmt.Sprintf("   进度: %s\n\n", r.Progress)
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(results, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(results), nil
 	}
 }
 
@@ -188,26 +160,7 @@ func AllDownloadProgressHandler(service *MovieService) func(ctx context.Context,
 			return mcp.NewToolResultText("当前没有下载任务"), nil
 		}
 
-		// 格式化输出结果
-		var output string
-		output = fmt.Sprintf("共有 %d 个下载任务:\n\n", len(results))
-		for i, r := range results {
-			output += fmt.Sprintf("%d. GID: %s\n", i+1, r.GID)
-			output += fmt.Sprintf("   文件名: %s\n", r.FileName)
-			output += fmt.Sprintf("   状态: %s\n", r.Status)
-			output += fmt.Sprintf("   总大小: %s\n", r.TotalSize)
-			output += fmt.Sprintf("   进度: %s\n", r.Progress)
-			if r.ErrorMsg != "" {
-				output += fmt.Sprintf("   错误信息: %s\n", r.ErrorMsg)
-			}
-			output += "\n"
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(results, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(results), nil
 	}
 }
 
@@ -249,19 +202,7 @@ func PlayableTodayMovieTV(service *MovieService) func(ctx context.Context, reque
 			return mcp.NewToolResultText("今日无可播放的电影或电视剧，稍后再试"), nil
 		}
 
-		// 格式化输出结果
-		var output string
-		output = fmt.Sprintf("找到 %d 个搜索结果:\n\n", len(results))
-		for _, r := range results {
-			output += fmt.Sprintf("   名称: %s\n", r.Name)
-			output += fmt.Sprintf("   类型: %s\n", r.Type)
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(results, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(results), nil
 	}
 }
 
@@ -306,14 +247,12 @@ func GetWatchlistHandler(service *MovieService) func(ctx context.Context, reques
 			return mcp.NewToolResultText("收藏列表为空"), nil
 		}
 
-		// 格式化输出结果
-		output := formatWatchlistOutput(allItems, page, totalPages, totalResults)
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(allItems, "", "  ")
-		output += "详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(watchlistPage{
+			Page:         page,
+			TotalPages:   totalPages,
+			TotalResults: totalResults,
+			Items:        allItems,
+		}), nil
 	}
 }
 
@@ -355,40 +294,7 @@ func fetchAllWatchlist(ctx context.Context, service *MovieService, page int) ([]
 	return allItems, mp + tp, mr + tr, nil
 }
 
-// formatWatchlistOutput 格式化收藏列表输出
-func formatWatchlistOutput(items []WatchlistItem, page, totalPages, totalResults int) string {
-	var output string
-	output = fmt.Sprintf("TMDB 收藏列表 (第 %d 页，共 %d 页，%d 个结果):\n\n", page, totalPages, totalResults)
-	for i, item := range items {
-		output += fmt.Sprintf("%d. [%s] ID: %d\n", i+1, item.Type, item.ID)
-		output += fmt.Sprintf("   名称: %s\n", item.Title)
-		if item.ReleaseDate != "" {
-			output += fmt.Sprintf("   上映日期: %s\n", item.ReleaseDate)
-		}
-		if item.FirstAirDate != "" {
-			output += fmt.Sprintf("   首播日期: %s\n", item.FirstAirDate)
-		}
-		output += fmt.Sprintf("   评分: %.1f\n", item.VoteAverage)
-		if len(item.Overview) > 100 {
-			output += fmt.Sprintf("   简介: %s...\n", item.Overview[:100])
-		} else if item.Overview != "" {
-			output += fmt.Sprintf("   简介: %s\n", item.Overview)
-		}
-		// 显示季信息
-		if len(item.SeasonInfo) > 0 {
-			output += "   季信息:\n"
-			for _, season := range item.SeasonInfo {
-				output += fmt.Sprintf("     - 第%d季: %s (%d集, 评分: %.1f)\n",
-					season.SeasonNumber, season.Name, season.EpisodeCount, season.VoteAverage)
-				if season.AirDate != "" {
-					output += fmt.Sprintf("       首播: %s\n", season.AirDate)
-				}
-			}
-		}
-		output += "\n"
-	}
-	return output
-}
+// formatWatchlistOutput 已废弃: 输出统一为紧凑 JSON (见 jsonToolResult)
 
 // CheckTVEpisodeIsPlayableHandler 检查电视剧某季某集是否可播放
 func CheckTVEpisodeIsPlayableHandler(service *MovieService) func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -412,23 +318,6 @@ func CheckTVEpisodeIsPlayableHandler(service *MovieService) func(ctx context.Con
 			return mcp.NewToolResultError(fmt.Sprintf("检查失败: %v", err)), nil
 		}
 
-		// 格式化输出
-		var output string
-		output += fmt.Sprintf("电视剧: %s\n", info.TVName)
-		output += fmt.Sprintf("集数: S%02dE%02d\n", info.SeasonNumber, info.EpisodeNumber)
-		if info.IsPlayable {
-			output += "状态: 可播放\n"
-			if info.Providers != "" {
-				output += fmt.Sprintf("提供者: %s\n", info.Providers)
-			}
-		} else {
-			output += "状态: 不可播放\n"
-		}
-
-		// 同时返回JSON格式数据
-		jsonData, _ := json.MarshalIndent(info, "", "  ")
-		output += "\n详细数据(JSON格式):\n" + string(jsonData)
-
-		return mcp.NewToolResultText(output), nil
+		return jsonToolResult(info), nil
 	}
 }

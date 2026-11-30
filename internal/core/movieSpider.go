@@ -43,9 +43,7 @@ func NewMovieSpider(options ...Option) *MovieSpider {
 func (m *MovieSpider) Start(ctx context.Context) {
 	if config.Config().TG != nil {
 		m.bot = bot.NewTgBot(config.Config().TG.BotToken, config.Config().TG.TgIDs)
-		if m.bot != nil {
-			go m.bot.StartBot(ctx)
-		}
+		go m.bot.StartBot(ctx)
 	}
 	if m.DHTThread > 0 {
 		go dhtc_client.Boot(m.DHTThread, ctx)

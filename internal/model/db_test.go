@@ -111,14 +111,6 @@ func Test_movieDB_FindLikeTVFromFeedVideo(t *testing.T) {
 	fmt.Println(len(videos))
 }
 
-func Test_movieDB_RandomOneTMDBVideo(t *testing.T) {
-	video, err := NewMovieDB().RandomOneTMDBVideo(context.Background())
-	if err != nil {
-		t.Error(err)
-	}
-	fmt.Println(video)
-}
-
 func Test_movieDB_UpdateTMDBVideo(t *testing.T) {
 	NewMovieDB().UpdateTMDBVideo(context.Background(), &types.TMDBVideo{
 		ID:        99119,
@@ -162,5 +154,18 @@ func Test_movieDB_IsDatePublished(t *testing.T) {
 		Playable:      "三21问问是岁",
 		DatePublished: "2023-06-13",
 	}
-	fmt.Println(obj.IsDatePublished())
+	// 2023-06-13 早于今天, 应判定为已上映
+	if !obj.IsDatePublished() {
+		t.Errorf("IsDatePublished() = false, want true (2023-06-13 已上映)")
+	}
+	// 未来日期不应判定为已上映
+	obj.DatePublished = "2999-01-01"
+	if obj.IsDatePublished() {
+		t.Errorf("IsDatePublished() = true, want false (2999-01-01 未上映)")
+	}
+	// 非法日期格式不应 panic
+	obj.DatePublished = "not-a-date"
+	if obj.IsDatePublished() {
+		t.Errorf("IsDatePublished() = true, want false (非法日期格式)")
+	}
 }

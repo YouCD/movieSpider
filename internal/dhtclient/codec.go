@@ -9,7 +9,7 @@ import (
 	"github.com/anacrolix/missinggo/v2/iter"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/pkg/errors"
-	"github.com/willf/bloom"
+	"github.com/bits-and-blooms/bloom"
 )
 
 // TODO: This file, as a whole, needs a little skim-through to clear things up, sprinkle a little

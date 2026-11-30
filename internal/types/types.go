@@ -45,6 +45,8 @@ type DownloadNotifyVideo struct {
 	File      string
 	Size      string
 	Gid       string
+	Failed    bool   // 下载失败通知(aria2 状态为 error)
+	ErrorMsg  string // aria2 错误信息, 仅 Failed 时有值
 }
 type LLMResult struct {
 	ID         int    `json:"id"`

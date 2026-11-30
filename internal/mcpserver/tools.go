@@ -34,21 +34,29 @@ func RegisterTools(s *server.MCPServer, movieService *MovieService) {
 	// 注册下载视频工具（支持电影和电视剧）
 	downloadVideoTool := mcp.NewTool(
 		"download_video",
-		mcp.WithDescription("下载电影或电视剧资源，支持通过ID、名称或磁力链接下载"),
+		mcp.WithDescription("下载电影或电视剧资源，支持通过ID或名称下载（链接下载请用 download_by_link 工具）"),
 		mcp.WithNumber(
 			"video_id",
-			mcp.Description("视频资源ID（可选，与video_name或magnet三选一）"),
+			mcp.Description("视频资源ID（可选，与video_name二选一）"),
 		),
 		mcp.WithString(
 			"video_name",
-			mcp.Description("视频名称（可选，与video_id或magnet三选一）"),
-		),
-		mcp.WithString(
-			"magnet",
-			mcp.Description("磁力链接（可选，与video_id或video_name三选一）"),
+			mcp.Description("视频名称（可选，与video_id二选一）"),
 		),
 	)
 	s.AddTool(downloadVideoTool, DownloadVideoHandler(movieService))
+
+	// 注册链接下载工具（磁力链接 / .torrent 直链）
+	downloadByLinkTool := mcp.NewTool(
+		"download_by_link",
+		mcp.WithDescription("通过链接下载资源，支持磁力链接(magnet:?)与.torrent文件直链(http/https)，重复提交按 info hash 自动去重，不会重复建任务"),
+		mcp.WithString(
+			"link",
+			mcp.Required(),
+			mcp.Description("磁力链接(magnet:?)或.torrent文件直链(http/https)"),
+		),
+	)
+	s.AddTool(downloadByLinkTool, DownloadByLinkHandler(movieService))
 
 	// 注册获取所有下载任务进度工具
 	allDownloadProgressTool := mcp.NewTool(

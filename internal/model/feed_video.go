@@ -141,6 +141,83 @@ func (m *MovieDB) CountFeedVideo() (counts []*types.ReportCount, err error) {
 	return
 }
 
+// FindFeedVideoByMagnet 按磁力链接精确查找 feed 任务。
+// 用于进程重启后从 aria2 任务 URIs 反查 feed 表, 恢复下载完成通知追踪。
+//
+//	@receiver m
+//	@param ctx
+//	@param magnet
+//	@return *types.FeedVideo
+//	@return error (未命中时为 gorm.ErrRecordNotFound)
+func (m *MovieDB) FindFeedVideoByMagnet(ctx context.Context, magnet string) (*types.FeedVideo, error) {
+	var v types.FeedVideo
+	if err := m.db.WithContext(ctx).Model(&types.FeedVideo{}).Where("magnet = ?", magnet).First(&v).Error; err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+// FindFeedVideosByBTihs 按 info hash 批量查 feed 任务(磁力链接的 btih 可能是 hex 或 base32 写法, 两种都匹配)
+// 单条 OR LIKE 查询扫全表, 仅在进程启动重建下载追踪时调用一次
+//
+//	@Description: 按 info hash 批量查 feed 任务
+//	@receiver m
+//	@param ctx
+//	@param hexHashes 小写 hex 形式的 info hash 列表
+//	@return []*types.FeedVideo
+//	@return error
+func (m *MovieDB) FindFeedVideosByBTihs(ctx context.Context, hexHashes []string) ([]*types.FeedVideo, error) {
+	var videos []*types.FeedVideo
+	matched := make(map[string]bool)
+	if len(hexHashes) > 0 {
+		// 主路径: btih 列有索引, 等值查询毫秒级
+		err := m.db.WithContext(ctx).Model(&types.FeedVideo{}).
+			Where("btih IN ?", hexHashes).
+			// download=0 的待下载行排前, 同一 hash 多条记录时优先取流水线实际入队的那条
+			Order("download").
+			Limit(5000).
+			Find(&videos).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range videos {
+			matched[v.BTih] = true
+		}
+	}
+	// 回退路径: btih 列为空的历史行(base32 写法或老数据)走磁力前缀 LIKE 全表扫, 只查未命中的 hash
+	var missing []string
+	for _, h := range hexHashes {
+		if !matched[h] {
+			missing = append(missing, h)
+		}
+	}
+	if len(missing) > 0 {
+		conds := make([]string, 0, len(missing)*2)
+		args := make([]interface{}, 0, len(missing)*2)
+		for _, h := range missing {
+			// 前缀 LIKE: feed 表的磁力全部是 magnet:?xt=urn:btih:<hash>&... 标准格式,
+			// 前缀匹配比中缀 LIKE '%...%' 快几十个量级(每行 memcmp vs 子串搜索)
+			conds = append(conds, "LOWER(magnet) LIKE ?")
+			args = append(args, "magnet:?xt=urn:btih:"+h+"%")
+			if b32 := types.BTihToBase32(h); b32 != "" {
+				conds = append(conds, "LOWER(magnet) LIKE ?")
+				args = append(args, "magnet:?xt=urn:btih:"+strings.ToLower(b32)+"%")
+			}
+		}
+		var fallback []*types.FeedVideo
+		err := m.db.WithContext(ctx).Model(&types.FeedVideo{}).
+			Where(strings.Join(conds, " OR "), args...).
+			Order("download").
+			Limit(5000).
+			Find(&fallback).Error
+		if err != nil {
+			return nil, err
+		}
+		videos = append(videos, fallback...)
+	}
+	return videos, nil
+}
+
 func (m *MovieDB) GetFeedVideoMovieByNames(ctx context.Context, names ...string) ([]*types.FeedVideo, error) {
 	log.WithCtx(ctx).Debugf("开始第一次查找Movie数据: %s.", names)
 	// download != 1 排除已下载的资源, 避免重复下载
@@ -209,10 +286,12 @@ func (m *MovieDB) CreatFeedVideo(ctx context.Context, video *types.FeedVideo) (e
 	}
 	video.Timestamp = time.Now().Unix()
 	video.RowData.Valid = true
+	// 入库时提取 info hash(小写 hex)存入 btih 列, 供下载追踪恢复走索引查询
+	video.BTih = types.BTihFromMagnet(video.Magnet)
 
 	err = m.db.Model(types.FeedVideo{}).WithContext(ctx).Create(video).Error
 	if err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "1062") {
+		if isDuplicateEntry(err) {
 			log.WithCtx(ctx).Debugf("CreatFeedVideo 数据已存在 video: %#v", video)
 			return fmt.Errorf("name: %s type: %s. err:%w", video.Name, video.Type, ErrDataExist)
 		}

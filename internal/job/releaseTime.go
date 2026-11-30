@@ -38,7 +38,8 @@ func (r *ReleaseTimeJob) Run(ctx context.Context) {
 			log.WithCtx(ctx).Error(err)
 		}
 		for _, video := range videos {
-			if video.IsDatePublished() {
+			// 必须是"今天"上映, 不能用 IsDatePublished(含今天之前), 否则已上映影片会被每天重复推送
+			if video.IsPublishedToday() {
 				go func(v *types.TMDBVideo) {
 					select {
 					case bus.DatePublishedChan <- v:

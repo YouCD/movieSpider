@@ -6,12 +6,6 @@ MySQL:
   User: root
   Password: P@ssw0rd
 
-DouBan:
-  # 豆瓣电影想看清单
-  Scheduling: "*/10 * * * *"
-  DouBanList:
-    - Url: "${DOUBAN_URL}"
-
 ExcludeWords:
   - 720p
   - dvsux

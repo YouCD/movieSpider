@@ -49,14 +49,17 @@ func (d *Download) DownloadByName(ctx context.Context, name, resolution string) 
 		log.WithCtx(ctx).Error(err)
 	}
 
-	// 过滤掉已下载过（相同或更高分辨率）的资源，避免重复下载
+	// 过滤掉已下载过（相同或更高分辨率）的资源，避免重复下载(批量查询, 无N+1)
+	results := model.NewMovieDB().BatchShouldDownload(videos...)
 	var filtered []*types.FeedVideo
 	for _, v := range videos {
-		if model.NewMovieDB().ShouldDownload(v).ShouldDownload {
+		if results[int(v.ID)].ShouldDownload {
 			filtered = append(filtered, v)
 		}
 	}
-	videos = filtered
+
+	// 与定时任务一致: 每档清晰度最多下载2个源
+	filtered, _ = FilterByResolution(ctx, types.VideoTypeMovie, filtered...)
 
 	if len(videos) == 0 {
 		return "所有资源已下载过,或没有可下载资源."
@@ -176,10 +179,17 @@ func (d *Download) download(ctx context.Context, tvOrMovie types.VideoType, f ge
 
 	// 根据清晰度、季数和集数过滤
 	needDownloadFeedVideo := make([]*types.FeedVideo, 0)
+	var needRecordFeedVideo []*types.FeedVideo
 	for _, v := range filterMap {
 		// 使用参数 tvOrMovie，而不是硬编码 types.VideoTypeTV
-		list := FilterByResolution(tvOrMovie, v...)
-		needDownloadFeedVideo = append(needDownloadFeedVideo, list...)
+		download, record := FilterByResolution(ctx, tvOrMovie, v...)
+		needDownloadFeedVideo = append(needDownloadFeedVideo, download...)
+		needRecordFeedVideo = append(needRecordFeedVideo, record...)
+	}
+	// 被压掉的片源只记日志不入库: 下载历史表语义是"已下载",
+	// 写入未下载的种子会错误阻塞同清晰度的后续升级
+	for _, video := range needRecordFeedVideo {
+		log.WithCtx(ctx).Infof("%s 片源被过滤(同档已有更优先片源), 不下载: %s", tvOrMovie.String(), video.TorrentName)
 	}
 
 	// 如果没有需要下载的视频则返回

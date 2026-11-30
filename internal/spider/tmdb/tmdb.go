@@ -30,12 +30,18 @@ func NewClient(accountID int, bearerToken string) (*Client, error) {
 		return nil, fmt.Errorf("初始化 TMDB 客户端失败: %w", err)
 	}
 	c := httpclient.NewProxyHTTPClient(context.Background())
-	client.SetClientConfig(*c)
+	// 为 TMDB 客户端单独构造带 logging transport 的 http.Client,
+	// 不直接修改 c.Transport (无代理时 c 是全局共享客户端, 避免影响其他调用方)
+	httpClient := &http.Client{
+		Transport: httpclient.NewLoggingTransport(c.Transport),
+		Timeout:   c.Timeout,
+	}
+	client.SetClientConfig(*httpClient)
 	return &Client{
 		client:      client,
 		accountID:   accountID,
 		bearerToken: bearerToken,
-		httpClient:  c,
+		httpClient:  httpClient,
 	}, nil
 }
 

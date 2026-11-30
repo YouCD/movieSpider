@@ -2,7 +2,7 @@ package download
 
 import (
 	"context"
-	"strings"
+	"sort"
 
 	"movieSpider/internal/model"
 	"movieSpider/internal/types"
@@ -10,58 +10,71 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-// SotByResolution
+// SortByResolution
 //
-//	@Description:  根据分辨率排序
-//	@receiver d
+//	@Description: 按分辨率分桶(2160p/1080p), 同档内按抓取时间倒序
+//	@Description: 分辨率识别统一走 types.ParseResolution, 与下载历史判定同一套规则
 //	@param videos
-//	@return Videos2160P
-//	@return Videos1080P
-func SotByResolution(videos []*types.FeedVideo) (videos2160P []*types.FeedVideo, videos1080P []*types.FeedVideo) {
+//	@return videos2160P
+//	@return videos1080P
+func SortByResolution(videos []*types.FeedVideo) (videos2160P, videos1080P []*types.FeedVideo) {
 	if len(videos) < 1 {
 		return
 	}
 
 	for _, v := range videos {
-		switch {
+		switch types.ParseResolution(v.TorrentName) {
 		// 如果是2060p 放到 videos2160P 列表
-		case strings.Contains(v.TorrentName, "2160"):
+		case 2160:
 			videos2160P = append(videos2160P, v)
 		// 如果是1080p 放到 videos1080P 列表
-		case strings.Contains(v.TorrentName, "1080"):
+		case 1080:
 			videos1080P = append(videos1080P, v)
 		}
 	}
+	// 同档内无统一的质量信号(各站点 RowData 结构不同), 按抓取时间倒序, 优先仍在站点活跃的条目
+	sortByTimestampDesc(videos2160P)
+	sortByTimestampDesc(videos1080P)
 	return videos2160P, videos1080P
+}
+
+// sortByTimestampDesc 按抓取时间倒序(稳定排序, 同时间保持原顺序)
+func sortByTimestampDesc(videos []*types.FeedVideo) {
+	sort.SliceStable(videos, func(i, j int) bool {
+		return videos[i].Timestamp > videos[j].Timestamp
+	})
 }
 
 // FilterByResolution
 //
-//	@Description: 根据 清晰度 过滤
+//	@Description: 根据清晰度过滤: 先按下载历史去重, 再每档清晰度最多取2个源
+//	@param ctx
+//	@param movieOrTV
 //	@param videos
-//	@return list
-func FilterByResolution(movieOrTV types.VideoType, videos ...*types.FeedVideo) (list []*types.FeedVideo) {
-	// 1. 在下载历史表中查看是否有此视频的下载记录
-	inDownloadHistory := FilterByResolutionInDownloadHistory(videos...)
+//	@return needDownload 需要下载的资源
+//	@return needRecord 被压掉的资源(同档第3个起/有2160p时的1080p), 只记日志不下载
+func FilterByResolution(ctx context.Context, movieOrTV types.VideoType, videos ...*types.FeedVideo) (needDownload, needRecord []*types.FeedVideo) {
+	// 1. 在下载历史表中查看是否有此视频的下载记录(含同季全集包抑制)
+	inDownloadHistory := FilterByResolutionInDownloadHistory(ctx, videos...)
 
-	// 2. 如果有多个视频 还需要在这一次的视频中过滤出清晰度最高的2个
-	needDownloadFeedVideo, _ := FilterVideosByResolution(movieOrTV, inDownloadHistory...)
-	return needDownloadFeedVideo
+	// 2. 如果有多个视频 还需要在这一次的视频中过滤出每档清晰度最高的2个
+	return FilterVideosByResolution(movieOrTV, inDownloadHistory...)
 }
 
 // FilterByResolutionInDownloadHistory
 //
-//	@Description: 根据 清晰度 在下载历史表中过滤
+//	@Description: 根据清晰度在下载历史表中过滤(批量查询, 无N+1)
+//	@param ctx
 //	@param videos
 //	@return list
-func FilterByResolutionInDownloadHistory(videos ...*types.FeedVideo) (list []*types.FeedVideo) {
-	db := model.NewMovieDB()
+func FilterByResolutionInDownloadHistory(ctx context.Context, videos ...*types.FeedVideo) (list []*types.FeedVideo) {
+	results := model.NewMovieDB().BatchShouldDownload(videos...)
 	for _, video := range videos {
-		result := db.ShouldDownload(video)
+		result := results[int(video.ID)]
 		if result.ShouldDownload {
 			list = append(list, video)
 		} else {
-			log.WithCtx(context.Background()).Debugf("过滤视频: %s, 原因: %s", video.TorrentName, result.Reason)
+			log.WithCtx(ctx).Debugf("过滤视频: %s, 原因: %s", video.TorrentName, result.Reason)
 		}
 	}
 	return
@@ -75,23 +88,23 @@ func UpdateFeedVideoAndDownloadHistory(video *types.FeedVideo) {
 	//  更新 feedVideo 的下载状态为1
 	err := model.NewMovieDB().UpdateFeedVideoDownloadByID(video.ID, 1)
 	if err != nil {
-		log.WithCtx(context.Background()).Error(err)
+		log.WithCtx(context.Background()).Errorf("更新feedVideo下载状态失败: torrent=%s, name=%s, err: %v", video.TorrentName, video.Name, err)
 	}
 
 	//  记录这一次下载的视频
 	err = model.NewMovieDB().UpdateOrAddDownloadHistory(video.Convert2DownloadHistory())
 	if err != nil {
-		log.WithCtx(context.Background()).Error(video.TorrentName, video.Name, err)
+		log.WithCtx(context.Background()).Errorf("记录下载历史失败: torrent=%s, name=%s, err: %v", video.TorrentName, video.Name, err)
 	}
 }
 
 // FilterVideosByResolution
 //
-//	@Description: 根据分辨率排序
-//	@receiver d
+//	@Description: 根据分辨率过滤, 每档清晰度最多取2个源
+//	@param movieOrTV
 //	@param videos
 //	@return needDownloadFeedVideo  需要下载的资源
-//	@return downloadIs3 需要记录的资源
+//	@return needRecordFeedVideo 被压掉只记录的资源
 //
 //nolint:nakedret
 func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.FeedVideo, needRecordFeedVideo []*types.FeedVideo) {
@@ -103,7 +116,7 @@ func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVi
 	// 如果是电视剧
 	if movieOrTV == types.VideoTypeTV {
 		// 1. 先根据分辨归类
-		Videos2160P, Videos1080P := SotByResolution(videos)
+		Videos2160P, Videos1080P := SortByResolution(videos)
 		// 2. 创建一个 map 用来存放需要下载的 feedVideo  key的格式：Name + Season + Episode
 		needDownloadFeedVideoMap := make(map[string][]*types.FeedVideo)
 		// 3. 一个用来存放 2160P 的桶
@@ -118,7 +131,7 @@ func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVi
 		if len(Videos1080P) > 0 {
 			needDownloadFeedVideo1080PMap = HandlerTv(Videos1080P...)
 		}
-		// 7. 把 2160P 和 1080P 的视频放到相同的桶中
+		// 7. 把 2160P 和 1080P 的视频放到相同的桶中(key 保持 片名|季|集)
 		for s, feedVideos := range needDownloadFeedVideo2160PMap {
 			needDownloadFeedVideoMap[s] = append(needDownloadFeedVideoMap[s], feedVideos...)
 		}
@@ -130,7 +143,7 @@ func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVi
 		for _, feedVideos := range needDownloadFeedVideoMap {
 			// 9. 如果这一集tv 有多个视频
 			if len(feedVideos) >= 2 {
-				// 10. 利用 handlerTv 处理这一集tv
+				// 10. 利用 HandlerMovie 处理这一集tv
 				need, Record := HandlerMovie(feedVideos...)
 				needDownloadFeedVideo = append(needDownloadFeedVideo, need...)
 				needRecordFeedVideo = append(needRecordFeedVideo, Record...)
@@ -145,12 +158,12 @@ func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVi
 
 // HandlerMovie
 //
-//	@Description: 处理电影类型的视频
+//	@Description: 处理电影类型的视频(也可用于单集电视剧)
 //	@param videos
 //	@return needDownloadFeedVideo
 //	@return needRecordFeedVideo
 func HandlerMovie(videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.FeedVideo, needRecordFeedVideo []*types.FeedVideo) {
-	Videos2160P, Videos1080P := SotByResolution(videos)
+	Videos2160P, Videos1080P := SortByResolution(videos)
 	// 如果 Videos2160P 有 数据
 	if len(Videos2160P) > 0 {
 		// 如果 Videos2160P 有大于2个片源
@@ -159,7 +172,7 @@ func HandlerMovie(videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.Fe
 			needDownloadFeedVideo = append(needDownloadFeedVideo, Videos2160P[0:2]...)
 			// 第3个往后放到 needRecordFeedVideo 列表
 			needRecordFeedVideo = append(needRecordFeedVideo, Videos2160P[2:]...)
-			// Videos1080P 放到 needDownloadFeedVideo 列表
+			// Videos1080P 放到 needRecordFeedVideo 列表
 			needRecordFeedVideo = append(needRecordFeedVideo, Videos1080P...)
 		} else {
 			// 如果 Videos2160P 少于2个片源
@@ -181,7 +194,7 @@ func HandlerMovie(videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.Fe
 
 // HandlerTv
 //
-//	@Description: 处理电视剧类型的视频
+//	@Description: 处理电视剧类型的视频, 按 片名+季+集 分桶
 //	@param videos
 //	@return map[string][]*types.FeedVideo
 func HandlerTv(videos ...*types.FeedVideo) map[string][]*types.FeedVideo {
@@ -195,7 +208,8 @@ func HandlerTv(videos ...*types.FeedVideo) map[string][]*types.FeedVideo {
 			continue
 		}
 
-		key := historyObj.Name + historyObj.Season + historyObj.Episode
+		// key 字段间用 | 分隔, 避免 Name/Season/Episode 拼接歧义
+		key := historyObj.Name + "|" + historyObj.Season + "|" + historyObj.Episode
 		needDownloadFeedVideoMap[key] = append(needDownloadFeedVideoMap[key], video)
 	}
 	return needDownloadFeedVideoMap

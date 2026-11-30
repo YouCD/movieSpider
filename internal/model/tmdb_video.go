@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand"
 	"time"
 
 	"movieSpider/internal/tools"
@@ -54,41 +53,6 @@ func (m *MovieDB) CreatTMDBVideo(ctx context.Context, video *types.TMDBVideo) (e
 	}
 	log.WithCtx(ctx).Debugf("CreatTMDBVideo 数据已添加. video: %#v", video)
 	//nolint:nakedret
-	return
-}
-
-// RandomOneTMDBVideo 随机获取一个TMDB视频
-//
-//	@Description: 随机获取一个TMDB视频
-//	@receiver m
-//	@return video
-//	@return err
-func (m *MovieDB) RandomOneTMDBVideo(ctx context.Context) (video *types.TMDBVideo, err error) {
-	//nolint:wastedassign
-	video = new(types.TMDBVideo)
-	//nolint:rowserrcheck
-	rows, err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Select(" id,names,imdb_id,playable").Where("imdb_id = ''").Rows()
-	if err != nil {
-		return nil, fmt.Errorf("RandomOneTMDBVideo, err:%w", err)
-	}
-	defer rows.Close()
-	var videos []*types.TMDBVideo
-	for rows.Next() {
-		var v types.TMDBVideo
-		err = rows.Scan(&v.ID, &v.Names, &v.ImdbID, &v.Playable)
-		if err != nil {
-			return nil, fmt.Errorf("RandomOneTMDBVideo, err:%w", err)
-		}
-		videos = append(videos, &v)
-	}
-	if len(videos) == 0 {
-		return nil, ErrVideoIsNil
-	}
-	rand.NewSource(time.Now().UnixNano())
-	//nolint:gosec
-	index := rand.Intn(len(videos))
-	video = videos[index]
-	log.WithCtx(ctx).Debugf("RandomOneTMDBVideo video: %#v", video)
 	return
 }
 
@@ -204,7 +168,7 @@ func (m *MovieDB) FetchPlayableVideos(ctx context.Context, p bool) ([]*types.TMD
 	return videos, nil
 }
 
-func (m *MovieDB) FetchPlayableVideosAndUpdate(ctx context.Context, p bool, update int64) ([]*types.TMDBVideo, error) {
+func (m *MovieDB) FetchPlayableVideosAndUpdate(ctx context.Context, p bool, since time.Time) ([]*types.TMDBVideo, error) {
 	var flag string
 	if p {
 		flag = "true"
@@ -213,7 +177,7 @@ func (m *MovieDB) FetchPlayableVideosAndUpdate(ctx context.Context, p bool, upda
 	}
 	var videos []*types.TMDBVideo
 
-	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("playable = ? and update_time >= ?", flag, update).Find(&videos).Error
+	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("playable = ? and update_time >= ?", flag, since).Find(&videos).Error
 	if err != nil {
 		return nil, fmt.Errorf("获取不可播放视频失败: %w", err)
 	}
@@ -227,14 +191,12 @@ func (m *MovieDB) FetchPlayableVideosAndUpdate(ctx context.Context, p bool, upda
 //	@param imdbID
 //	@return error
 func (m *MovieDB) UpdatePlayableStatus(ctx context.Context, imdbID string) error {
-	now := time.Now().Unix()
 	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("imdb_id = ?", imdbID).Updates(map[string]interface{}{
-		"playable":    "true",
-		"update_time": now,
+		"playable": "true",
 	}).Error
 	if err != nil {
 		return fmt.Errorf("更新播放状态失败, imdbID: %s, err: %w", imdbID, err)
 	}
-	log.WithCtx(ctx).Infof("更新播放状态成功, imdbID: %s, update: %d", imdbID, now)
+	log.WithCtx(ctx).Infof("更新播放状态成功, imdbID: %s", imdbID)
 	return nil
 }

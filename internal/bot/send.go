@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"html"
 	"strings"
 	"text/template"
+	"unicode/utf8"
 
 	"movieSpider/internal/model"
 	"movieSpider/internal/types"
@@ -28,153 +31,224 @@ func (t *TGBot) SendReportFeedVideosMsg(ctx context.Context, msgChatID, msgID in
 	b := new(bytes.Buffer)
 	_ = reportFeedVideosTmpl.Execute(b, count)
 
-	_, err = t.bot.SendMessage(ctx, &bot.SendMessageParams{
-		ChatID:    msgChatID,
-		Text:      b.String(),
-		ParseMode: models.ParseModeHTML,
-		ReplyParameters: &models.ReplyParameters{
-			MessageID: int(msgID),
-		},
+	t.sendWithBot(ctx, "Feed数据统计: "+b.String(), func(botClient *bot.Bot) error {
+		_, err := botClient.SendMessage(ctx, &bot.SendMessageParams{
+			ChatID:    msgChatID,
+			Text:      b.String(),
+			ParseMode: models.ParseModeHTML,
+			ReplyParameters: &models.ReplyParameters{
+				MessageID: int(msgID),
+			},
+		})
+		return err
 	})
-	if err != nil {
-		log.WithCtx(ctx).Error(err)
-	}
 }
 
-func splitSpace(s string, index int) string {
-	parts := strings.Split(s, " ")
-	if index < len(parts) {
-		return parts[index]
+// msgType 通知消息字段。所有文本字段在构造时已做 HTML 转义, 模板直接渲染。
+type msgType struct {
+	Name          string
+	ImdbID        string
+	DatePublished string
+	Director      []string
+	Actor         []string
+	Genre         []string
+	Description   string
+	File          string
+	Size          string
+	Gid           string
+	ErrorMsg      string
+}
+
+// baseMsgTmpl 基础消息模板，包含所有通知共用的部分。
+// 豆瓣链接已移除: 旧实现依赖的 rowData.URL 在 TMDB row_data 里根本不存在, 渲染出来永远是空链接。
+// IMDB 链接改用 row_data 里真实存在的 imdb_id 生成。
+const baseMsgTmpl = `<b>片名：</b> {{.Name}}
+{{if .ImdbID}}<b>IMDB：</b> <a href="https://www.imdb.com/title/{{.ImdbID}}/">{{.ImdbID}}</a>
+{{end}}{{if .DatePublished}}<b>上映时间：</b> {{.DatePublished}}
+{{end}}{{if .Director}}<b>导演：</b> {{range .Director}}{{.}} {{end}}
+{{end}}{{if .Actor}}<b>演员：</b> {{range .Actor}}{{.}} {{end}}
+{{end}}{{if .Genre}}<b>类型：</b> {{range .Genre}}{{.}} {{end}}
+{{end}}{{if .Description}}<b>简介：</b> {{.Description}}
+{{end}}{{if .Gid}}<b>任务：</b> {{.Gid}}{{if .File}}
+<b>文件：</b> {{.File}}{{end}}{{if .Size}}
+<b>大小：</b> {{.Size}}{{end}}{{end}}{{if .ErrorMsg}}
+<b>错误：</b> {{.ErrorMsg}}{{end}}`
+
+// notificationTemplates 定义不同通知类型的模板
+var notificationTemplates = map[notifyType]string{
+	notifyTypeDownload:           `<b>下载通知</b>
+` + baseMsgTmpl,
+	notifyTypeDatePublished:      `<b>上映通知</b>
+` + baseMsgTmpl,
+	notifyTypeDownloadComplete:   `<b>下载完毕通知</b>
+` + baseMsgTmpl,
+	notifyTypeDownloadFailed:     `<b>下载失败通知</b>
+` + baseMsgTmpl,
+}
+
+// maxCaptionLen Telegram caption 长度上限
+const maxCaptionLen = 1024
+
+// tmdbImageURL 由 TMDB 图片路径拼出图床 URL, 优先 backdrop(w780), 其次 poster(w500)
+func tmdbImageURL(rowData *types.RowData) string {
+	if rowData.BackdropPath != "" {
+		return "https://image.tmdb.org/t/p/w780" + rowData.BackdropPath
+	}
+	if rowData.PosterPath != "" {
+		return "https://image.tmdb.org/t/p/w500" + rowData.PosterPath
 	}
 	return ""
 }
 
-// msgType 定义消息模板结构体
-type msgType struct {
-	Name          string
-	DatePublished string
-	MovieURI      string
-	Director      []struct {
-		Type string `json:"type"`
-		URL  string `json:"url"`
-		Name string `json:"name"`
+// truncateRune 按 rune 截断到 n 个字符, 截断时补省略号, 保证不拆半个字符
+func truncateRune(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
 	}
-	Actor []struct {
-		Type string `json:"type"`
-		URL  string `json:"url"`
-		Name string `json:"name"`
+	runes := []rune(s)
+	if n <= 1 {
+		return string(runes[:n])
 	}
-	Genre       []string
-	Description string
-	File        string
-	Size        string
-	Gid         string
+	return string(runes[:n-1]) + "…"
 }
 
-// baseMsgTmpl 基础消息模板，包含所有通知共用的部分
-const baseMsgTmpl = `<b>电影名：</b> {{.Name}}
-<b>上映时间：</b> {{.DatePublished}}
-<a href="https://movie.douban.com{{.MovieURI}}">豆瓣</a>
-<b>导演：</b>  {{range .Director}} <a href="https://movie.douban.com{{.URL}}">{{splitSpace .Name 0}}</a> {{end}} 
-<b>演员：</b>  {{range .Actor}} <a href="https://movie.douban.com{{.URL}}">{{ splitSpace .Name 0 }}</a> {{end}} 
-<b>类型：</b>  {{range .Genre}} {{ . }} {{end}} 
-<b>简介：</b>   {{ .Description }}`
-
-// notificationTemplates 定义不同通知类型的模板
-var notificationTemplates = map[notifyType]string{
-	notifyTypeDownload: `<b>下载通知</b>
-` + baseMsgTmpl + `
-<b>文件：</b>   {{ .File }}
-<b>Gid：</b>   {{ .Gid }}`,
-	notifyTypeDatePublished: `<b>上映通知</b>
-` + baseMsgTmpl,
-	notifyTypeDownloadComplete: `<b>下载完毕通知</b>
-` + baseMsgTmpl + `
-<b>文件名：</b>   {{ .File }}
-<b>大小：</b>   {{ .Size }}
-<b>Gid：</b>   {{ .Gid }}`,
+// escapeSlice 批量 HTML 转义
+func escapeSlice(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = html.EscapeString(s)
+	}
+	return out
 }
 
-// SendDatePublishedOrDownloadMsg 发送电影上映消息或下载通知
-func (t *TGBot) SendDatePublishedOrDownloadMsg(ctx context.Context, v *types.DownloadNotifyVideo, notify notifyType) {
-	// 上映通知携带 TMDBVideo, 下载通知携带 FeedVideo, 两者可能只有一个非空
-	var video *types.TMDBVideo
+func (t *TGBot) notifyTemplate(notifyType notifyType) (*template.Template, error) {
+	tmplContent, ok := notificationTemplates[notifyType]
+	if !ok {
+		return nil, fmt.Errorf("unsupported notifyType: %d", notifyType)
+	}
+	return template.New("base").Parse(tmplContent)
+}
+
+// buildNotifyMessage 组装通知消息。
+// TMDB 元数据缺失(ImdbID 为空或反查无果)时降级为纯 feed 信息, 而不是整条丢弃:
+// 下载通知/完成通知的价值在于让用户知道任务状态, 海报只是锦上添花。
+func (t *TGBot) buildNotifyMessage(ctx context.Context, v *types.DownloadNotifyVideo) (*msgType, string, error) {
+	msg := &msgType{
+		File:     v.File,
+		Size:     v.Size,
+		Gid:      v.Gid,
+		ErrorMsg: html.EscapeString(v.ErrorMsg),
+	}
+	var rowData *types.RowData
 	if v.TMDBVideo != nil {
-		video = v.TMDBVideo
+		video := v.TMDBVideo
+		var names []string
+		if err := json.Unmarshal([]byte(video.Names), &names); err != nil || len(names) == 0 {
+			log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析片名失败: %v, names: %s", err, video.Names)
+		} else {
+			msg.Name = html.EscapeString(names[0])
+		}
+		msg.ImdbID = video.ImdbID
+		msg.DatePublished = video.DatePublished
+		rd := types.RowData{}
+		if err := json.Unmarshal([]byte(video.RowData), &rd); err != nil {
+			log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析 RowData 失败: %v, imdb_id: %s", err, video.ImdbID)
+		} else {
+			rowData = &rd
+			msg.Description = html.EscapeString(rd.Overview)
+			for _, g := range rd.Genres {
+				msg.Genre = append(msg.Genre, g.Name)
+			}
+			for _, c := range rd.Credits.Crew {
+				if c.Job == "Director" {
+					msg.Director = append(msg.Director, c.Name)
+				}
+			}
+			for _, c := range rd.Credits.Cast {
+				if len(msg.Actor) < 5 {
+					msg.Actor = append(msg.Actor, c.Name)
+				}
+			}
+		}
 	} else if v.FeedVideo != nil {
-		var err error
-		video, err = model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, v.FeedVideo.ImdbID)
-		if err != nil {
-			log.WithCtx(ctx).Error(err)
-			return
+		msg.Name = html.EscapeString(v.FeedVideo.Name)
+		msg.ImdbID = v.FeedVideo.ImdbID
+		// 反查 TMDB 补充元数据; 失败(ImdbID 为空或无对应行)时降级为纯 feed 信息
+		if v.FeedVideo.ImdbID != "" {
+			if video, err := model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, v.FeedVideo.ImdbID); err == nil && video != nil {
+				var names []string
+				if err := json.Unmarshal([]byte(video.Names), &names); err == nil && len(names) > 0 {
+					msg.Name = html.EscapeString(names[0])
+				}
+				msg.DatePublished = video.DatePublished
+				rd := types.RowData{}
+				if err := json.Unmarshal([]byte(video.RowData), &rd); err == nil {
+					rowData = &rd
+					msg.Description = html.EscapeString(rd.Overview)
+					for _, g := range rd.Genres {
+						msg.Genre = append(msg.Genre, g.Name)
+					}
+				}
+			} else if err != nil {
+				log.WithCtx(ctx).Warnf("buildNotifyMessage: 反查 TMDB 失败, 降级为纯 feed 通知: %v, imdb_id: %s", err, v.FeedVideo.ImdbID)
+			}
 		}
 	} else {
-		log.WithCtx(ctx).Error("SendDatePublishedOrDownloadMsg: FeedVideo 和 TMDBVideo 均为空")
-		return
+		return nil, "", fmt.Errorf("FeedVideo 和 TMDBVideo 均为空")
 	}
-
-	// 处理原始信息
-	var err error
-	var rowData types.RowData
-	if err = json.Unmarshal([]byte(video.RowData), &rowData); err != nil {
-		log.WithCtx(ctx).Error(err)
-		return
+	msg.Director = escapeSlice(msg.Director)
+	msg.Actor = escapeSlice(msg.Actor)
+	msg.Genre = escapeSlice(msg.Genre)
+	imageURL := ""
+	if rowData != nil {
+		imageURL = tmdbImageURL(rowData)
 	}
+	return msg, imageURL, nil
+}
 
-	// 处理电影名
-	var names []string
-	if err = json.Unmarshal([]byte(video.Names), &names); err != nil || len(names) == 0 {
-		log.WithCtx(ctx).Errorf("处理电影名失败: %s, err: %v", video.Names, err)
-		return
-	}
-
-	// 定义模板结构体
-	msg := msgType{
-		Name:          names[0],
-		DatePublished: video.DatePublished,
-		MovieURI:      rowData.URL,
-		Director:      rowData.Director,
-		Actor:         rowData.Actor,
-		Genre:         rowData.Genre,
-		Description:   rowData.Description,
-		File:          v.File,
-		Size:          v.Size,
-		Gid:           v.Gid,
-	}
-
-	// 获取对应通知类型的模板
-	tmplStr, ok := notificationTemplates[notify]
-	if !ok {
-		log.WithCtx(ctx).Errorf("unknown notify type: %v", notify)
-		return
-	}
-
-	datePublishedMsgTmpl := template.New("datePublishedMsgTmpl")
-	datePublishedMsgTmpl.Funcs(template.FuncMap{"splitSpace": splitSpace})
-	_, err = datePublishedMsgTmpl.Parse(tmplStr)
+// SendDatePublishedOrDownloadMsg 发送电影上映消息或下载通知。
+// 有图走 SendPhoto(图片用 TMDB 图床 URL, Telegram 服务端拉取), 无图降级 SendMessage 纯文本。
+func (t *TGBot) SendDatePublishedOrDownloadMsg(ctx context.Context, v *types.DownloadNotifyVideo, notify notifyType) {
+	// 锁由调用方负责(downloadCompleteNotify 持 t.mtx 调用, 其余调用方不加锁), 这里不再重复加锁防死锁
+	msg, imageURL, err := t.buildNotifyMessage(ctx, v)
 	if err != nil {
 		log.WithCtx(ctx).Error(err)
 		return
 	}
-
-	// 定义缓冲区 用于存储模板渲染后的数据
-	b := new(bytes.Buffer)
-	if err = datePublishedMsgTmpl.Execute(b, msg); err != nil {
+	tmpl, err := t.notifyTemplate(notify)
+	if err != nil {
 		log.WithCtx(ctx).Error(err)
 		return
 	}
-
-	image := rowData.Image
-
-	for _, id := range t.IDs {
-		_, err = t.bot.SendPhoto(ctx, &bot.SendPhotoParams{
-			ChatID:    int64(id),
-			Photo:     &models.InputFileString{Data: image},
-			Caption:   b.String(),
-			ParseMode: models.ParseModeHTML,
-		})
-		if err != nil {
-			log.WithCtx(ctx).Error(err)
-		}
+	b := strings.Builder{}
+	if err := tmpl.Execute(&b, msg); err != nil {
+		log.WithCtx(ctx).Error(err)
+		return
 	}
+	caption := truncateRune(b.String(), maxCaptionLen)
+	t.sendWithBot(ctx, "通知内容: "+caption, func(botClient *bot.Bot) error {
+		var lastErr error
+		for _, id := range t.IDs {
+			var err error
+			if imageURL != "" {
+				_, err = botClient.SendPhoto(ctx, &bot.SendPhotoParams{
+					ChatID:    id,
+					Photo:     &models.InputFileString{Data: imageURL},
+					Caption:   caption,
+					ParseMode: "HTML",
+				})
+			} else {
+				_, err = botClient.SendMessage(ctx, &bot.SendMessageParams{
+					ChatID:    id,
+					Text:      caption,
+					ParseMode: "HTML",
+				})
+			}
+			if err != nil {
+				log.WithCtx(ctx).Error(err)
+				lastErr = err
+			}
+		}
+		return lastErr
+	})
 }
