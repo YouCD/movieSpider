@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"movieSpider/internal/httpclient"
 	"movieSpider/internal/types"
@@ -93,4 +95,40 @@ func (b *BaseFeeder) HTTPRequest(ctx context.Context, urlStr string) ([]byte, er
 	}()
 	//nolint:wrapcheck
 	return io.ReadAll(resp.Body)
+}
+
+// HTTPRequestStatus 与 HTTPRequest 相同, 额外返回状态码与 Retry-After 头(秒, 无则 0),
+// 便于调用方识别 429 限流并按需退避。
+func (b *BaseFeeder) HTTPRequestStatus(ctx context.Context, urlStr string) (int, time.Duration, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("HTTPRequest new request,err: %w", err)
+	}
+	resp, err := b.HTTPClientDynamic(ctx).Do(req)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("HTTPRequest do,err: %w", err)
+	}
+	defer func() {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, retryAfter, nil, fmt.Errorf("HTTPRequest read body,err: %w", err)
+	}
+	return resp.StatusCode, retryAfter, body, nil
+}
+
+// parseRetryAfter 解析 Retry-After 头, 仅支持秒数形式; 解析失败返回 0
+func parseRetryAfter(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }

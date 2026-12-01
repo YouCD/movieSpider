@@ -47,7 +47,8 @@ func (m *MovieDB) GetFeedVideoByName(name string) (*types.FeedVideo, error) {
 //	@return err
 func (m *MovieDB) GetFeedVideoTVByNames(ctx context.Context, names ...string) ([]*types.FeedVideo, error) {
 	suffix := func(name string) string { return name + "%" }
-	return m.searchFeedVideos(ctx, ErrTVNotFound, names,
+	return m.searchFeedVideos(
+		ctx, ErrTVNotFound, names,
 		feedSearchRound{query: `name like ? and magnet!="" and  type="tv" and download=0`, buildArg: func(n string) string { return "%" + n + "%" }, skipChinese: true},
 		feedSearchRound{query: `name like ? and magnet!="" and download !=1 and type="movie"`, buildArg: suffix, skipChinese: true},
 		feedSearchRound{query: `name like ? and magnet!="" and download !=1`, buildArg: suffix, skipChinese: true},
@@ -210,7 +211,8 @@ func (m *MovieDB) FindFeedVideosByBTihs(ctx context.Context, hexHashes []string)
 //	@return err
 func (m *MovieDB) GetFeedVideoMovieByNames(ctx context.Context, names ...string) ([]*types.FeedVideo, error) {
 	eq := func(name string) string { return name }
-	return m.searchFeedVideos(ctx, ErrMoviesNotFound, names,
+	return m.searchFeedVideos(
+		ctx, ErrMoviesNotFound, names,
 		feedSearchRound{query: `name = ? and magnet!="" and type="movie" and download = 0`, buildArg: eq},
 		feedSearchRound{query: `name = ? and magnet!="" and download=0`, buildArg: eq},
 	)

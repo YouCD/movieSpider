@@ -147,6 +147,7 @@ func (h *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return resp, nil
 }
+
 func ModelHandler(ctx context.Context, names ...string) (map[string]*types.LLMResult, error) {
 	if len(names) == 0 {
 		return nil, ErrNamesIsEmpty

@@ -18,10 +18,8 @@ type McpConfig struct {
 	ApiKey      string
 }
 
-var (
-	// ErrEmptyMCPApiKey MCP 服务对外暴露, ApiKey 必须非空
-	ErrEmptyMCPApiKey = errors.New("MCP ApiKey 不能为空")
-)
+// ErrEmptyMCPApiKey MCP 服务对外暴露, ApiKey 必须非空
+var ErrEmptyMCPApiKey = errors.New("MCP ApiKey 不能为空")
 
 func Start(ctx context.Context, config *McpConfig) error {
 	// MCP 服务对外暴露, 必须配置非空 API key

@@ -29,7 +29,8 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		log.WithCtx(req.Context()).Errorf("HTTP %s %s 失败: %v (耗时 %s)", req.Method, req.URL, err, time.Since(start))
 		return resp, fmt.Errorf("logging transport: %w", err)
 	}
-	log.WithCtx(req.Context()).Infow("HTTP 请求",
+	log.WithCtx(req.Context()).Infow(
+		"HTTP 请求",
 		"method", req.Method,
 		"url", req.URL.String(),
 		"status", resp.StatusCode,
