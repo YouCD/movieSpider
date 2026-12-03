@@ -43,7 +43,7 @@ func (m *MovieDB) CreatTMDBVideo(ctx context.Context, video *types.TMDBVideo) (e
 
 	if video.Names == "null" {
 		log.WithCtx(ctx).Errorf("CreatTMDBVideo 数据错误. video: %#v", video)
-		//nolint:nakedret
+		//nolint:nakedret // err 已由上面赋值, 命名返回值直接复用
 		return
 	}
 
@@ -52,7 +52,7 @@ func (m *MovieDB) CreatTMDBVideo(ctx context.Context, video *types.TMDBVideo) (e
 		return fmt.Errorf("CreatTMDBVideo 数据已添加. video: %#v, err: %w", video, err)
 	}
 	log.WithCtx(ctx).Debugf("CreatTMDBVideo 数据已添加. video: %#v", video)
-	//nolint:nakedret
+	//nolint:nakedret // 成功路径, err 为零值命名返回值
 	return
 }
 
@@ -138,7 +138,7 @@ func (m *MovieDB) FetchTMDBVideoByType(ctx context.Context, typ types.VideoType)
 func (m *MovieDB) FetchThisYearVideo(ctx context.Context) ([]*types.TMDBVideo, error) {
 	thisYear := time.Now().Format("2006")
 	var videos []*types.TMDBVideo
-	//nolint:perfsprint
+	//nolint:perfsprint // 单次查询, Sprintf 比手拼 "%%" 可读性更好
 	err := m.db.Model(&types.TMDBVideo{}).WithContext(ctx).Where("date_published like  ?", fmt.Sprintf("%s%%", thisYear)).Find(&videos).Error
 	if err != nil {
 		return nil, err

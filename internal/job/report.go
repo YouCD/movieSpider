@@ -113,10 +113,7 @@ func reportFeedVideoStatistics() {
 	}
 
 	slice.SortBy(count, func(a, b *types.ReportCount) bool {
-		if a.Count < b.Count {
-			return true
-		}
-		return false
+		return a.Count < b.Count
 	})
 
 	table = tablewriter.NewWriter(os.Stdout)

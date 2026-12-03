@@ -14,7 +14,6 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-//nolint:inamedparam
 type Option interface {
 	apply(*MovieSpider)
 }

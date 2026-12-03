@@ -3,6 +3,7 @@ package aria2
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"movieSpider/internal/config"
@@ -42,9 +43,11 @@ func Test_aria2_CompletedFiles(t *testing.T) {
 	}
 	files := newAria2.CurrentActiveAndStopFiles()
 	var msg string
+	var msgSb45 strings.Builder
 	for _, file := range files {
-		msg += fmt.Sprintf("\nGID:%s, 大小:%s, 已完成:%s, 文件名:%s", file.GID, file.Size, file.Completed, file.FileName)
+		msgSb45.WriteString(fmt.Sprintf("\nGID:%s, 大小:%s, 已完成:%s, 文件名:%s", file.GID, file.Size, file.Completed, file.FileName))
 	}
+	msg += msgSb45.String()
 
 	log.WithCtx(context.Background()).Infof("Report: 下载统计: %s", msg)
 	// fmt.Println(bs)

@@ -24,7 +24,7 @@ var (
 func FileToMagnet(file string) (string, error) {
 	mi, err := metainfo.LoadFromFile(file)
 	if err != nil {
-		//nolint:err113
+		//nolint:err113 // 错误消息含文件名, 便于定位是哪个 .torrent 损坏
 		return "", fmt.Errorf("cannot read the metainfo from file: %s. %s", file, err.Error())
 	}
 	m2, err := mi.MagnetV2()
@@ -62,7 +62,7 @@ func FetchMagnetWithHTTPClient(ctx context.Context, url string, httpClient *http
 	if resp == nil {
 		return "", ErrRespIsNil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // 只读关闭, 失败无意义
 
 	magnet, err = IO2Magnet(resp.Body)
 	if err != nil {

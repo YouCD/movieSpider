@@ -13,7 +13,7 @@ func init() {
 	model.NewMovieDB()
 }
 
-func TestDatePublished_Run(t *testing.T) {
+func TestDatePublished_Run(_ *testing.T) {
 	r := &ReleaseTimeJob{
 		scheduling: "tt.fields.scheduling",
 	}

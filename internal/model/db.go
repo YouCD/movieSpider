@@ -29,7 +29,6 @@ type MovieDB struct {
 	cache *cache.Cache
 }
 
-//nolint:gochecknoglobals
 var (
 	once         sync.Once
 	db           = new(gorm.DB)
@@ -239,7 +238,7 @@ func formatSaveMessage(feedVideo *types.FeedVideo) string {
 func FilterVideo(feedVideoBase *types.FeedVideoBase) (*types.FeedVideo, error) {
 	// 排除低码率的视频
 	if ok := tools.ExcludeVideo(feedVideoBase.TorrentName, config.Config().ExcludeWords); ok {
-		//nolint:err113
+		//nolint:err113 // 错误消息含站点与种子名, 便于排查被哪条排除词命中
 		return nil, fmt.Errorf("excludeWords, web:%s,TorrentName:%v", feedVideoBase.Web, feedVideoBase.TorrentName)
 	}
 
@@ -247,7 +246,7 @@ func FilterVideo(feedVideoBase *types.FeedVideoBase) (*types.FeedVideo, error) {
 		FeedVideoBase: *feedVideoBase,
 	}
 	if feedVideo.TorrentName == "" {
-		//nolint:err113
+		//nolint:err113 // 错误消息含完整视频结构, 便于排查上游数据问题
 		return nil, fmt.Errorf("feedVideo.TorrentName is empty: %#v", feedVideo)
 	}
 

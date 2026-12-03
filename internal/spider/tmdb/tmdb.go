@@ -9,7 +9,7 @@ import (
 	"movieSpider/internal/httpclient"
 	"movieSpider/internal/types"
 
-	"github.com/cyruzin/golang-tmdb"
+	tmdb "github.com/cyruzin/golang-tmdb"
 )
 
 // Client TMDB 客户端
@@ -47,7 +47,7 @@ func NewClient(accountID int, bearerToken string) (*Client, error) {
 
 // GetWatchlistMovies 获取账户的 watchlist 电影清单
 // page: 页码，从 1 开始
-func (c *Client) GetWatchlistMovies(ctx context.Context, page int) (*types.WatchlistMoviesResponse, error) {
+func (c *Client) GetWatchlistMovies(_ context.Context, page int) (*types.WatchlistMoviesResponse, error) {
 	options := map[string]string{
 		"page": strconv.Itoa(page),
 	}
@@ -88,7 +88,7 @@ func (c *Client) GetWatchlistMovies(ctx context.Context, page int) (*types.Watch
 
 // GetWatchlistTV 获取账户的 watchlist 电视剧清单
 // page: 页码，从 1 开始
-func (c *Client) GetWatchlistTV(ctx context.Context, page int) (*types.WatchlistTVResponse, error) {
+func (c *Client) GetWatchlistTV(_ context.Context, page int) (*types.WatchlistTVResponse, error) {
 	options := map[string]string{
 		"page": strconv.Itoa(page),
 	}
@@ -133,7 +133,7 @@ func (c *Client) GetWatchlistTV(ctx context.Context, page int) (*types.Watchlist
 
 // GetMovieDetails 获取电影详情
 // movieID: 电影 ID
-func (c *Client) GetMovieDetails(ctx context.Context, movieID int) (*types.TmDBMovieDetailData, error) {
+func (c *Client) GetMovieDetails(_ context.Context, movieID int) (*types.TmDBMovieDetailData, error) {
 	result, err := c.client.GetMovieDetails(movieID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电影详情失败: %w", err)
@@ -215,7 +215,7 @@ func (c *Client) GetMovieDetails(ctx context.Context, movieID int) (*types.TmDBM
 
 // GetTVDetails 获取电视剧详情
 // tvID: 电视剧 ID
-func (c *Client) GetTVDetails(ctx context.Context, tvID int) (*types.TmDBTVDetailData, error) {
+func (c *Client) GetTVDetails(_ context.Context, tvID int) (*types.TmDBTVDetailData, error) {
 	result, err := c.client.GetTVDetails(tvID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电视剧详情失败: %w", err)
@@ -404,7 +404,7 @@ func convertEpisodeRunTime(runtimes []int) []any {
 // GetMovieWatchProviders 获取电影的观看提供商
 // movieID: 电影 ID
 // 返回按国家/地区分组的观看提供商信息（流媒体、租赁、购买等）
-func (c *Client) GetMovieWatchProviders(ctx context.Context, movieID int) (*WatchProvidersResponse, error) {
+func (c *Client) GetMovieWatchProviders(_ context.Context, movieID int) (*WatchProvidersResponse, error) {
 	result, err := c.client.GetMovieWatchProviders(movieID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电影观看提供商失败: %w", err)
@@ -425,7 +425,7 @@ func (c *Client) GetMovieWatchProviders(ctx context.Context, movieID int) (*Watc
 // GetTVWatchProviders 获取电视剧的观看提供商
 // tvID: 电视剧 ID
 // 返回按国家/地区分组的观看提供商信息（流媒体、租赁、购买等）
-func (c *Client) GetTVWatchProviders(ctx context.Context, tvID int) (*WatchProvidersResponse, error) {
+func (c *Client) GetTVWatchProviders(_ context.Context, tvID int) (*WatchProvidersResponse, error) {
 	result, err := c.client.GetTVWatchProviders(tvID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电视剧观看提供商失败: %w", err)
@@ -444,7 +444,7 @@ func (c *Client) GetTVWatchProviders(ctx context.Context, tvID int) (*WatchProvi
 }
 
 // GetSearchMovies 搜索电影
-func (c *Client) GetSearchMovies(ctx context.Context, query string) ([]tmdb.MovieResult, error) {
+func (c *Client) GetSearchMovies(_ context.Context, query string) ([]tmdb.MovieResult, error) {
 	result, err := c.client.GetSearchMovies(query, nil)
 	if err != nil {
 		return nil, fmt.Errorf("搜索电影失败，query:%s  err: %w", query, err)
@@ -453,7 +453,7 @@ func (c *Client) GetSearchMovies(ctx context.Context, query string) ([]tmdb.Movi
 }
 
 // GetSearchTVShow 搜索电视剧
-func (c *Client) GetSearchTVShow(ctx context.Context, query string) ([]tmdb.TVShowResult, error) {
+func (c *Client) GetSearchTVShow(_ context.Context, query string) ([]tmdb.TVShowResult, error) {
 	result, err := c.client.GetSearchTVShow(query, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电视剧观看提供商失败: %w", err)
@@ -509,7 +509,7 @@ func convertWatchProviderResult(provider tmdb.WatchProviderResult) WatchProvider
 }
 
 // GetTVExternalIDs 获取电视剧外部ID
-func (c *Client) GetTVExternalIDs(ctx context.Context, tvID int) (*TVExternalIDs, error) {
+func (c *Client) GetTVExternalIDs(_ context.Context, tvID int) (*TVExternalIDs, error) {
 	result, err := c.client.GetTVExternalIDs(tvID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("获取电视剧外部ID失败: %w", err)

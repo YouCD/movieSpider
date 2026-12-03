@@ -61,7 +61,7 @@ func (c *Client) get(ctx context.Context, url string, data any) error {
 	if err != nil {
 		return fmt.Errorf("could not fetch the url: %w", err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }() // 只读关闭, 失败无意义
 
 	if res.StatusCode == http.StatusNoContent {
 		return nil

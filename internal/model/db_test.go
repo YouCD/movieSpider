@@ -13,7 +13,7 @@ func init() {
 	config.InitConfig("../../config.local.yaml")
 }
 
-func TestNewMovieDB(t *testing.T) {
+func TestNewMovieDB(_ *testing.T) {
 	NewMovieDB()
 }
 
@@ -105,14 +105,14 @@ func Test_movieDB_FindLikeTVFromFeedVideo(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	//for _, video := range videos {
+	// for _, video := range videos {
 	//	fmt.Println(video)
 	//}
 	fmt.Println(len(videos))
 }
 
-func Test_movieDB_UpdateTMDBVideo(t *testing.T) {
-	NewMovieDB().UpdateTMDBVideo(context.Background(), &types.TMDBVideo{
+func Test_movieDB_UpdateTMDBVideo(_ *testing.T) {
+	_ = NewMovieDB().UpdateTMDBVideo(context.Background(), &types.TMDBVideo{
 		ID:        99119,
 		Names:     `["阿凡达3：带种者111","Avatar:The.Seed.Bearer11"]`,
 		ImdbID:    "tt5555555",
@@ -130,7 +130,7 @@ func Test_movieDB_UpdateFeedVideoDownloadByID(t *testing.T) {
 	}
 }
 
-func Test_movieDB_checkDownloadHistory(t *testing.T) {
+func Test_movieDB_checkDownloadHistory(_ *testing.T) {
 	_, flag := NewMovieDB().checkDownloadHistory(&types.DownloadHistory{
 		Name:        "Raven.of.the.Inner.Palace",
 		Type:        "tv",

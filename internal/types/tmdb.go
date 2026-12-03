@@ -1,6 +1,5 @@
 package types
 
-//nolint:tagliatelle
 type TmDBTVDetailData struct {
 	Adult        bool   `json:"adult"`
 	BackdropPath string `json:"backdrop_path"`
@@ -85,7 +84,6 @@ type TmDBTVDetailData struct {
 	VoteCount   int     `json:"vote_count"`
 }
 
-//nolint:tagliatelle
 type TmDBMovieDetailData struct {
 	Adult               bool `json:"adult"`
 	BackdropPath        any  `json:"backdrop_path"`
@@ -125,8 +123,6 @@ type TmDBMovieDetailData struct {
 }
 
 // WatchlistMovieItem watchlist 电影条目
-//
-//nolint:tagliatelle
 type WatchlistMovieItem struct {
 	Adult            bool    `json:"adult"`
 	BackdropPath     string  `json:"backdrop_path"`
@@ -145,8 +141,6 @@ type WatchlistMovieItem struct {
 }
 
 // WatchlistTVItem watchlist 电视剧条目
-//
-//nolint:tagliatelle
 type WatchlistTVItem struct {
 	Adult            bool     `json:"adult"`
 	BackdropPath     string   `json:"backdrop_path"`
@@ -165,8 +159,6 @@ type WatchlistTVItem struct {
 }
 
 // WatchlistMoviesResponse watchlist 电影列表响应
-//
-//nolint:tagliatelle
 type WatchlistMoviesResponse struct {
 	Page         int                  `json:"page"`
 	Results      []WatchlistMovieItem `json:"results"`
@@ -175,8 +167,6 @@ type WatchlistMoviesResponse struct {
 }
 
 // WatchlistTVResponse watchlist 电视剧列表响应
-//
-//nolint:tagliatelle
 type WatchlistTVResponse struct {
 	Page         int               `json:"page"`
 	Results      []WatchlistTVItem `json:"results"`
@@ -185,8 +175,6 @@ type WatchlistTVResponse struct {
 }
 
 // SearchTVItem 搜索电视剧条目
-//
-//nolint:tagliatelle
 type SearchTVItem struct {
 	Adult            bool     `json:"adult"`
 	BackdropPath     string   `json:"backdrop_path"`
@@ -205,8 +193,6 @@ type SearchTVItem struct {
 }
 
 // SearchTVResponse 搜索电视剧响应
-//
-//nolint:tagliatelle
 type SearchTVResponse struct {
 	Page         int            `json:"page"`
 	Results      []SearchTVItem `json:"results"`
@@ -215,8 +201,6 @@ type SearchTVResponse struct {
 }
 
 // SearchMovieItem 搜索电影条目
-//
-//nolint:tagliatelle
 type SearchMovieItem struct {
 	Adult            bool    `json:"adult"`
 	BackdropPath     string  `json:"backdrop_path"`
@@ -235,8 +219,6 @@ type SearchMovieItem struct {
 }
 
 // SearchMovieResponse 搜索电影响应
-//
-//nolint:tagliatelle
 type SearchMovieResponse struct {
 	Page         int               `json:"page"`
 	Results      []SearchMovieItem `json:"results"`

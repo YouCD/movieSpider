@@ -4,10 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/youcd/toolkit/log"
 	"movieSpider/internal/config"
 	"movieSpider/internal/model"
 	"movieSpider/internal/types"
+
+	"github.com/youcd/toolkit/log"
 )
 
 func init() {
@@ -15,14 +16,14 @@ func init() {
 	model.NewMovieDB()
 }
 
-func Test_download_Run(t *testing.T) {
+func Test_download_Run(_ *testing.T) {
 	d := &Download{
 		scheduling: "The.Peripheral",
 	}
 	d.Run(context.Background())
 }
 
-func Test_download_DownloadByName(t *testing.T) {
+func Test_download_DownloadByName(_ *testing.T) {
 	d := &Download{
 		scheduling: "*/1 * * * *",
 	}
@@ -32,13 +33,13 @@ func Test_download_DownloadByName(t *testing.T) {
 		log.WithCtx(context.Background()).Error(err)
 	}
 
-	//newAria2, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
-	//if err != nil {
+	// newAria2, err := aria2.NewAria2(config.Config().Downloader.Aria2Label)
+	// if err != nil {
 	//	t.Error(err)
 	//}
-	//downLoadChan := make(chan *types.DownloadNotifyVideo)
-	//defer close(downLoadChan)
-	//go func() {
+	// downLoadChan := make(chan *types.DownloadNotifyVideo)
+	// defer close(downLoadChan)
+	// go func() {
 	//	for {
 	//		time.Sleep(time.Second * 1)
 	//		newAria2.Subscribe(downLoadChan)
@@ -49,7 +50,7 @@ func Test_download_DownloadByName(t *testing.T) {
 	//			}
 	//		}
 	//	}
-	//}()
+	// }()
 }
 
 // Test_HandlerMovie_Top1 验证 top-1 契约: 每档清晰度只下载最优的 1 个源

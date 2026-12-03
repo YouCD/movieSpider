@@ -38,18 +38,18 @@ func NewFeedBt4g(name string, resolution types.Resolution) *BT4g {
 	return &BT4g{url: bURL, resolution: resolution, web: "BT4g"}
 }
 
-//nolint:nakedret
+//nolint:nakedret // 多处出口复用命名返回值
 func (b *BT4g) Search(ctx context.Context) (videos []*types.FeedVideo, err error) {
 	f := gofeed.NewParser()
 	fd, err := f.ParseURL(b.url)
 	if fd == nil {
-		//nolint:err113
+		//nolint:err113 // 哨兵语义错误, 调用方据此判断无数据
 		return nil, errors.New("BT4G: 没有feed数据")
 	}
 	log.WithCtx(context.Background()).Debugf("BT4G Config: %#v", b)
 	log.WithCtx(context.Background()).Debugf("BT4G Data: %#v", fd.String())
 	if len(fd.Items) == 0 {
-		//nolint:err113
+		//nolint:err113 // 同上, 无数据哨兵错误
 		return nil, errors.New("BT4G: 没有feed数据")
 	}
 	for _, v := range fd.Items {
@@ -66,7 +66,7 @@ func (b *BT4g) Search(ctx context.Context) (videos []*types.FeedVideo, err error
 
 		fVideo.TorrentURL = v.GUID
 		fVideo.Type = "other"
-		//nolint:errchkjson
+		//nolint:errchkjson // RowData 仅诊断用途, marshal 失败留空可接受
 		bytes, _ := json.Marshal(v)
 
 		fVideo.RowData = sql.NullString{String: string(bytes)}

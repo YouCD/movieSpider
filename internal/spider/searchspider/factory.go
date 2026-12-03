@@ -12,7 +12,7 @@ import (
 
 type FactoryBt4g struct{}
 
-//nolint:forcetypeassert
+//nolint:forcetypeassert // args 由内部调用方固定传入, 类型有保证
 func (f *FactoryBt4g) CreateFeeder(args ...any) *BT4g {
 	name := args[0].(string)
 	resolution := args[1].(types.Resolution)

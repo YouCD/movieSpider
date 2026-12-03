@@ -1,6 +1,7 @@
 package aria2
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -16,14 +17,21 @@ type fakeAria2Client struct {
 	transient error // 模拟连接拒绝/超时等瞬时故障, 非 nil 时所有 TellStatus 都返回它
 }
 
-func (f *fakeAria2Client) TellStatus(gid string, keys ...string) (rpc.StatusInfo, error) {
+var (
+	// 与真实 aria2 错误同句式, 供生产代码 strings.Contains(err, "is not found") 识别
+	errGIDNotFound = errors.New("GID is not found")
+	// 模拟连接拒绝的瞬时故障
+	errConnRefused = errors.New("dial tcp 192.168.1.188:6800: connect: connection refused")
+)
+
+func (f *fakeAria2Client) TellStatus(gid string, _ ...string) (rpc.StatusInfo, error) {
 	if f.transient != nil {
 		return rpc.StatusInfo{}, f.transient
 	}
 	s, ok := f.byGid[gid]
 	if !ok {
 		// 与真实 aria2 一致: 任务不存在(已被外部删除)返回 code=-1 错误
-		return rpc.StatusInfo{}, fmt.Errorf("GID %s is not found", gid)
+		return rpc.StatusInfo{}, fmt.Errorf("%w: %s", errGIDNotFound, gid)
 	}
 	return s, nil
 }
@@ -167,7 +175,7 @@ func Test_Subscribe_TransientErrorKeepsTracking(t *testing.T) {
 		map[string]rpc.StatusInfo{"flash1": {Gid: "flash1", Status: "active"}},
 		map[string]*types.FeedVideo{"flash1": video},
 	)
-	a.aria2Client = &fakeAria2Client{transient: fmt.Errorf("dial tcp 192.168.1.188:6800: connect: connection refused")}
+	a.aria2Client = &fakeAria2Client{transient: errConnRefused}
 
 	completed := a.Subscribe()
 	if len(completed) != 0 {

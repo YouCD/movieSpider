@@ -195,7 +195,7 @@ func TestClient_GetSearchMovies(t *testing.T) {
 
 	ctx := context.Background()
 
-	client.GetSearchMovies(ctx, "阿凡达")
+	client.GetSearchMovies(ctx, "阿凡达") //nolint:errcheck // 仅验证不 panic, 结果断言在别处
 }
 
 func TestClient_GetSearchTVShow(t *testing.T) {
@@ -243,7 +243,7 @@ func TestClient_GetTVSeasonDetails(t *testing.T) {
 	for _, episode := range season.Episodes {
 		t.Logf("剧集: %+v", episode)
 	}
-	//t.Logf("电视剧季详情: %+v", season)
+	// t.Logf("电视剧季详情: %+v", season)
 }
 
 func TestClient_GetTVEpisodeWatchProviders(t *testing.T) {
@@ -260,5 +260,5 @@ func TestClient_GetTVEpisodeWatchProviders(t *testing.T) {
 	for s, result := range providers.Results {
 		t.Logf("国家/地区: %s, 链接: %v", s, result)
 	}
-	//t.Logf("电视剧剧集的观看提供商: %+v", providers)
+	// t.Logf("电视剧剧集的观看提供商: %+v", providers)
 }

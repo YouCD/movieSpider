@@ -27,9 +27,9 @@ func (f *deadSeedFakeClient) Remove(gid string) (string, error) {
 
 func newDeadSeedTestAria2(status map[string]rpc.StatusInfo, tasks map[string]*types.FeedVideo) (*Aria2, *deadSeedFakeClient) {
 	fake := &deadSeedFakeClient{
-		fakeAria2Client: fakeAria2Client{byGid: status},
-		paused:          make(map[string]int),
-		removed:         make(map[string]int),
+		byGid:   status,
+		paused:  make(map[string]int),
+		removed: make(map[string]int),
 	}
 	return &Aria2{
 		aria2Client:  fake,
@@ -38,9 +38,9 @@ func newDeadSeedTestAria2(status map[string]rpc.StatusInfo, tasks map[string]*ty
 	}, fake
 }
 
-func deadTaskStatus(gid string, completed string) rpc.StatusInfo {
+func deadTaskStatus(completed string) rpc.StatusInfo {
 	return rpc.StatusInfo{
-		Gid:             gid,
+		Gid:             "g1",
 		Status:          "active",
 		NumSeeders:      "0",
 		Connections:     "0",
@@ -53,7 +53,7 @@ func deadTaskStatus(gid string, completed string) rpc.StatusInfo {
 func Test_ScanDeadSeeds_PauseThenRemove(t *testing.T) {
 	video := &types.FeedVideo{Name: "Dead Movie"}
 	a, fake := newDeadSeedTestAria2(
-		map[string]rpc.StatusInfo{"g1": deadTaskStatus("g1", "0")},
+		map[string]rpc.StatusInfo{"g1": deadTaskStatus("0")},
 		map[string]*types.FeedVideo{"g1": video},
 	)
 
@@ -79,11 +79,11 @@ func Test_ScanDeadSeeds_PauseThenRemove(t *testing.T) {
 func Test_ScanDeadSeeds_WithProgressKeptPaused(t *testing.T) {
 	video := &types.FeedVideo{Name: "Half Downloaded"}
 	a, fake := newDeadSeedTestAria2(
-		map[string]rpc.StatusInfo{"g1": deadTaskStatus("g1", "500000000")},
+		map[string]rpc.StatusInfo{"g1": deadTaskStatus("500000000")},
 		map[string]*types.FeedVideo{"g1": video},
 	)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		a.ScanDeadSeeds(t.Context())
 	}
 	if fake.paused["g1"] != 1 {
@@ -100,13 +100,13 @@ func Test_ScanDeadSeeds_WithProgressKeptPaused(t *testing.T) {
 // 死种状态中途解除(进度增长)后计数清零, 需重新累计 3 次才会暂停
 func Test_ScanDeadSeeds_ProgressReset(t *testing.T) {
 	video := &types.FeedVideo{Name: "Revived Movie"}
-	status := map[string]rpc.StatusInfo{"g1": deadTaskStatus("g1", "0")}
+	status := map[string]rpc.StatusInfo{"g1": deadTaskStatus("0")}
 	a, fake := newDeadSeedTestAria2(status, map[string]*types.FeedVideo{"g1": video})
 
 	a.ScanDeadSeeds(t.Context())
 	a.ScanDeadSeeds(t.Context())
 	// 进度增长, 死种解除
-	status["g1"] = deadTaskStatus("g1", "1000")
+	status["g1"] = deadTaskStatus("1000")
 	a.ScanDeadSeeds(t.Context())
 	a.ScanDeadSeeds(t.Context())
 	a.ScanDeadSeeds(t.Context())
@@ -123,11 +123,11 @@ func Test_ScanDeadSeeds_ProgressReset(t *testing.T) {
 // waiting 任务不参与死种判定, 即使扫描多次也不会被暂停
 func Test_ScanDeadSeeds_WaitingSkipped(t *testing.T) {
 	video := &types.FeedVideo{Name: "Waiting Movie"}
-	s := deadTaskStatus("g1", "0")
+	s := deadTaskStatus("0")
 	s.Status = "waiting"
 	a, fake := newDeadSeedTestAria2(map[string]rpc.StatusInfo{"g1": s}, map[string]*types.FeedVideo{"g1": video})
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		a.ScanDeadSeeds(t.Context())
 	}
 	if fake.paused["g1"] != 0 {
@@ -138,11 +138,11 @@ func Test_ScanDeadSeeds_WaitingSkipped(t *testing.T) {
 // 人工暂停的任务不由死种扫描接管
 func Test_ScanDeadSeeds_ManualPauseSkipped(t *testing.T) {
 	video := &types.FeedVideo{Name: "Manual Pause"}
-	s := deadTaskStatus("g1", "0")
+	s := deadTaskStatus("0")
 	s.Status = "paused"
 	a, fake := newDeadSeedTestAria2(map[string]rpc.StatusInfo{"g1": s}, map[string]*types.FeedVideo{"g1": video})
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		a.ScanDeadSeeds(t.Context())
 	}
 	if fake.paused["g1"] != 0 || fake.removed["g1"] != 0 {
@@ -155,7 +155,7 @@ func Test_ScanDeadSeeds_ManualPauseSkipped(t *testing.T) {
 func Test_ScanDeadSeeds_ResyncBaseline(t *testing.T) {
 	video := &types.FeedVideo{Name: "Downloading Movie"}
 	a, fake := newDeadSeedTestAria2(
-		map[string]rpc.StatusInfo{"g1": deadTaskStatus("g1", "1000")},
+		map[string]rpc.StatusInfo{"g1": deadTaskStatus("1000")},
 		map[string]*types.FeedVideo{"g1": video},
 	)
 	// 模拟 resync 时填的基线: 重启后已完成 0 字节
@@ -178,11 +178,11 @@ func Test_ScanDeadSeeds_NotOursUntouched(t *testing.T) {
 	video := &types.FeedVideo{Name: "Ours"}
 	manual := rpc.StatusInfo{Gid: "manual1", Status: "active", NumSeeders: "0", Connections: "0"}
 	a, fake := newDeadSeedTestAria2(
-		map[string]rpc.StatusInfo{"g1": deadTaskStatus("g1", "0"), "manual1": manual},
+		map[string]rpc.StatusInfo{"g1": deadTaskStatus("0"), "manual1": manual},
 		map[string]*types.FeedVideo{"g1": video},
 	)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		a.ScanDeadSeeds(t.Context())
 	}
 	if _, ok := fake.byGid["manual1"]; !ok {

@@ -55,6 +55,8 @@ func Start(ctx context.Context, config *McpConfig) error {
 	httpSrv := &http.Server{
 		Addr:    config.Host,
 		Handler: mux,
+		// G112: 只限制请求头读取时长防 Slowloris; 不设置 Read/WriteTimeout, 流式响应可能长时间保持连接
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	// 创建错误通道用于接收服务器错误

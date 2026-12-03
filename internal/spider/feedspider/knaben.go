@@ -77,18 +77,16 @@ type Knaben struct {
 
 func NewFeedKnaben() *Knaben {
 	return &Knaben{
-		BaseFeeder: BaseFeeder{
-			BaseFeed: types.BaseFeed{
-				Scheduling: config.Config().Feed.Knaben.Scheduling,
-				Url:        config.Config().Feed.Knaben.Url,
-				UseIPProxy: config.Config().Feed.Knaben.UseIPProxy,
-			},
-			web: "knaben",
+		BaseFeed: types.BaseFeed{
+			Scheduling: config.Config().Feed.Knaben.Scheduling,
+			Url:        config.Config().Feed.Knaben.Url,
+			UseIPProxy: config.Config().Feed.Knaben.UseIPProxy,
 		},
+		web: "knaben",
 	}
 }
 
-//nolint:nakedret
+//nolint:nakedret // 多处出口复用命名返回值
 func (k *Knaben) Crawler(ctx context.Context) (videos []*types.FeedVideoBase, err error) {
 	fd, err := k.FeedParser(ctx).ParseURL(k.Url)
 	if err != nil {

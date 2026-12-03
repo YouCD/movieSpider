@@ -12,7 +12,6 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-//nolint:gochecknoglobals
 var (
 	HTTPClient = &http.Client{}
 )
@@ -29,7 +28,7 @@ func NewProxyHTTPClient(ctx context.Context) *http.Client {
 		return HTTPClient
 	}
 	// 设置网络传输
-	//nolint:exhaustruct,gosec
+	//nolint:gosec // G505,G402: 自建代理证书不受公共 CA 信任, 必须跳过校验
 	netTransport := &http.Transport{
 		Proxy: http.ProxyURL(proxyURL),
 

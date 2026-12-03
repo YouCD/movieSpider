@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestFeedVideo_FormatTvByName(t *testing.T) {
+func TestFeedVideo_FormatTvByName(_ *testing.T) {
 	f := &FeedVideo{
 		ID:          1,
 		TorrentName: "Deadliest.Catch.the.Viking.Returns.S01E04.Norwegian.Blood.iNTERNAL.1080p.WEB.h264-B2B[rartv]",
@@ -44,7 +44,7 @@ func Test_ParseResolution(t *testing.T) {
 
 func Test_Convert2DownloadHistory(t *testing.T) {
 	// 单位数季集号 S1E2 必须识别, 且与 S01E02 归一到同一 key
-	tv := &FeedVideo{FeedVideoBase: FeedVideoBase{TorrentName: "Show.S1E2.1080p.HDTV", Type: "tv"}, Name: "Show"}
+	tv := &FeedVideo{TorrentName: "Show.S1E2.1080p.HDTV", Type: "tv", Name: "Show"}
 	h := tv.Convert2DownloadHistory()
 	if h == nil {
 		t.Fatal("S1E2 未识别")
@@ -57,21 +57,21 @@ func Test_Convert2DownloadHistory(t *testing.T) {
 	}
 
 	// 两位数字 S01E02 与 S1E2 同 key
-	tv2 := &FeedVideo{FeedVideoBase: FeedVideoBase{TorrentName: "Show.S01E02.1080p.WEB", Type: "tv"}, Name: "Show"}
+	tv2 := &FeedVideo{TorrentName: "Show.S01E02.1080p.WEB", Type: "tv", Name: "Show"}
 	h2 := tv2.Convert2DownloadHistory()
 	if h2 == nil || h2.Season != h.Season || h2.Episode != h.Episode {
 		t.Errorf("S01E02 与 S1E2 key 不一致: %+v vs %+v", h2, h)
 	}
 
 	// 整季包 Sxx 无集号 → 全集
-	tv3 := &FeedVideo{FeedVideoBase: FeedVideoBase{TorrentName: "Show.S01.1080p.WEB", Type: "tv"}, Name: "Show"}
+	tv3 := &FeedVideo{TorrentName: "Show.S01.1080p.WEB", Type: "tv", Name: "Show"}
 	h3 := tv3.Convert2DownloadHistory()
 	if h3 == nil || h3.Season != "01" || h3.Episode != EpisodeAllSeasons {
 		t.Errorf("整季包解析 = %+v, want season 01 episode 全集", h3)
 	}
 
 	// 无任何 Sxx 标记 → nil
-	tv4 := &FeedVideo{FeedVideoBase: FeedVideoBase{TorrentName: "Show.1080p.WEB", Type: "tv"}, Name: "Show"}
+	tv4 := &FeedVideo{TorrentName: "Show.1080p.WEB", Type: "tv", Name: "Show"}
 	if h4 := tv4.Convert2DownloadHistory(); h4 != nil {
 		t.Errorf("无Sxx标记应返回 nil, got %+v", h4)
 	}

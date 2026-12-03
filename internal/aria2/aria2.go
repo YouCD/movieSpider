@@ -22,7 +22,6 @@ import (
 	"github.com/zyxar/argo/rpc"
 )
 
-//nolint:gochecknoglobals
 var (
 	aria2Mtx     sync.Mutex
 	aria2Clients = map[string]*Aria2{} // 按 label 缓存, 避免单例绑死第一个 label
@@ -91,9 +90,8 @@ func NewAria2(label string) (*Aria2, error) {
 //	@param url
 //	@return gid
 //	@return err
-//
-//nolint:wrapcheck
 func (a *Aria2) DownloadByURL(url string) (gid string, err error) {
+	//nolint:wrapcheck // aria2 RPC 层错误已含上下文, DownloadByURL 为透传
 	return a.aria2Client.AddURI([]string{url})
 }
 
@@ -137,7 +135,7 @@ func (a *Aria2) DownloadByMagnet(magnet string) (gid string, err error) {
 				}
 				msg := fmt.Sprintf("code: %s, msg: %s", info.ErrorCode, info.ErrorMessage)
 				log.WithCtx(context.Background()).Error(msg)
-				//nolint:err113
+				//nolint:err113 // 动态消息含 aria2 RPC 错误码与原文, 是诊断信息
 				return "", errors.New(msg)
 			}
 		}
@@ -171,9 +169,8 @@ func (a *Aria2) DownloadByWithVideo(ctx context.Context, v *types.FeedVideo, url
 //	@param url
 //	@return gid
 //	@return err
-//
-//nolint:wrapcheck
 func (a *Aria2) List() (infos []rpc.StatusInfo, err error) {
+	//nolint:wrapcheck // aria2 RPC 层错误已含上下文, List 为透传
 	return a.aria2Client.TellActive()
 }
 
@@ -426,108 +423,7 @@ func (a *Aria2) ScanDeadSeeds(ctx context.Context) {
 	}
 
 	for _, t := range tasks {
-		info, err := a.aria2Client.TellStatus(t.gid, "status", "numSeeders", "connections", "completedLength", "totalLength")
-		if err != nil {
-			if strings.Contains(err.Error(), "is not found") {
-				// 任务已被外部删除, 从追踪表摘除, 不再参与后续扫描
-				a.mtx.Lock()
-				delete(a.downloadTask, t.gid)
-				delete(a.deadSeeds, t.gid)
-				a.mtx.Unlock()
-				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 任务已被外部删除, 停止追踪 (原始错误: %v)", t.gid, t.video.Name, err)
-			} else {
-				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s TellStatus 失败: %v, 本轮跳过", t.gid, t.video.Name, err)
-			}
-			continue
-		}
-		numSeeders, _ := strconv.Atoi(info.NumSeeders)
-		connections, _ := strconv.Atoi(info.Connections)
-		completed, _ := strconv.ParseInt(info.CompletedLength, 10, 64)
-		total, _ := strconv.ParseInt(info.TotalLength, 10, 64)
-
-		a.mtx.Lock()
-		rec := a.deadSeeds[t.gid]
-		if rec == nil {
-			rec = &deadSeedRecord{lastCompleted: completed}
-			a.deadSeeds[t.gid] = rec
-		}
-		progressChanged := rec.lastCompleted != completed
-		rec.lastCompleted = completed
-		wasPaused := rec.paused
-		a.mtx.Unlock()
-
-		log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s status=%s numSeeders=%d connections=%d completed=%d/%d progressChanged=%v",
-			t.gid, t.video.Name, info.Status, numSeeders, connections, completed, total, progressChanged)
-
-		// waiting 任务还没轮到下载(活动位被占), 不是死种, 等它 active 后再判
-		if info.Status == "waiting" {
-			log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 等待队列中, 跳过判定", t.gid, t.video.Name)
-			continue
-		}
-		// 人工暂停的任务不由死种扫描接管
-		if info.Status == "paused" && !wasPaused {
-			log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 人工暂停, 跳过判定", t.gid, t.video.Name)
-			continue
-		}
-		// complete/error 等终态任务 Subscribe 循环会处理通知, 这里不重复判定
-		if info.Status != "active" && !(info.Status == "paused" && wasPaused) {
-			log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 状态 %s 不参与死种判定", t.gid, t.video.Name, info.Status)
-			continue
-		}
-
-		isDead := numSeeders == 0 && connections == 0 && !progressChanged
-		if !isDead {
-			if rec.consecutiveDead > 0 {
-				reason := "出现 seeder 或 peer 连接"
-				if progressChanged {
-					reason = "进度有增长"
-				}
-				log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 死种状态解除(%s), 连续计数 %d 清零", t.gid, t.video.Name, reason, rec.consecutiveDead)
-			}
-			a.mtx.Lock()
-			rec.consecutiveDead = 0
-			rec.paused = false
-			a.mtx.Unlock()
-			continue
-		}
-
-		a.mtx.Lock()
-		rec.consecutiveDead++
-		count := rec.consecutiveDead
-		a.mtx.Unlock()
-
-		// 每次判定死种都单独打一行, 带连续次数, 便于 grep "判定死种" 排查
-		log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 判定死种, 连续第 %d 次 (numSeeders=%d connections=%d completed=%d 无增长)", t.gid, t.video.Name, count, numSeeders, connections, completed)
-
-		switch {
-		case count == 3:
-			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 连续 %d 次判定死种, 执行暂停", t.gid, t.video.Name, count)
-			_, err := a.aria2Client.Pause(t.gid)
-			if err != nil {
-				log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 暂停失败: %v", t.gid, t.video.Name, err)
-			} else {
-				a.mtx.Lock()
-				rec.paused = true
-				a.mtx.Unlock()
-				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 已暂停, 等待下轮确认", t.gid, t.video.Name)
-			}
-		case count >= 4:
-			if completed == 0 {
-				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 第 %d 次判定死种且从未有下载进度(completed=0), 执行删除释放活动位", t.gid, t.video.Name, count)
-				_, err := a.aria2Client.Remove(t.gid)
-				if err != nil {
-					log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 删除失败: %v", t.gid, t.video.Name, err)
-				} else {
-					a.mtx.Lock()
-					delete(a.downloadTask, t.gid)
-					delete(a.deadSeeds, t.gid)
-					a.mtx.Unlock()
-					log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 已删除", t.gid, t.video.Name)
-				}
-			} else {
-				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 第 %d 次判定死种但有进度记录(completed=%d), 保持暂停待人工处理", t.gid, t.video.Name, count, completed)
-			}
-		}
+		a.scanDeadSeedOnce(ctx, t.gid, t.video)
 	}
 	log.WithCtx(ctx).Infof("ScanDeadSeeds: 死种扫描完成")
 }
@@ -551,66 +447,82 @@ func (a *Aria2) ResyncDownloadTasks(ctx context.Context) (int, error) {
 	// completedByGid 记录 resync 时各任务的 completedLength, 作为死种扫描的进度基线,
 	// 避免重启后首轮扫描因无基线把正在下载的任务误报为死种
 	completedByGid := make(map[string]int64)
-	// track 处理单个任务: 返回 true 表示已注册追踪。内嵌在队列 RPC 结果里处理,
-	// 不再逐 gid 调 TellStatus —— aria2 守护进程负载高时单次 RPC 可达分钟级, N+1 调用会把 resync 拖到数小时
-	track := func(info *rpc.StatusInfo) bool {
-		gid := info.Gid
-		c, err := strconv.ParseInt(info.CompletedLength, 10, 64)
-		if err == nil {
-			completedByGid[gid] = c
-		}
-		a.mtx.Lock()
-		_, exists := a.downloadTask[gid]
-		a.mtx.Unlock()
-		if exists {
-			return false
-		}
-		var v *types.FeedVideo
-		for _, f := range info.Files {
-			for _, u := range f.URIs {
-				vv, err := db.FindFeedVideoByMagnet(ctx, u.URI)
-				if err == nil && vv != nil {
-					v = vv
-					break
-				}
-			}
-			if v != nil {
-				break
-			}
-		}
-		if v != nil {
-			a.mtx.Lock()
-			a.downloadTask[gid] = v
-			a.deadSeeds[gid] = &deadSeedRecord{lastCompleted: completedByGid[gid]}
-			a.mtx.Unlock()
-			log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复任务 gid=%s video=%s", gid, v.Name)
-			return true
-		}
-		if h := strings.ToLower(info.InfoHash); h != "" {
-			gidByHash[h] = append(gidByHash[h], gid)
-			return false
-		}
-		log.WithCtx(ctx).Infof("ResyncDownloadTasks: gid=%s 无 URI 也无 infoHash, 跳过(手动添加的任务)", gid)
-		return false
-	}
+
 	// tellActive/tellWaiting 直接带 keys 返回 files+infoHash+completedLength, 全部任务只需 1+N/1000 次 RPC
 	active, err := a.aria2Client.TellActive("gid", "infoHash", "files", "completedLength")
 	if err != nil {
 		return 0, fmt.Errorf("TellActive err:%w", err)
 	}
 	for i := range active {
-		if track(&active[i]) {
+		if a.resyncTrackOne(ctx, db, &active[i], completedByGid, gidByHash) {
 			resynced++
 		}
 	}
 	// 等待队列可能超 1000, 分页取完
+	tracked, err := a.resyncTrackWaiting(ctx, db, completedByGid, gidByHash)
+	if err != nil {
+		return 0, err
+	}
+	resynced += tracked
+
+	// 批量 infoHash 匹配: 主路径走 btih 列索引查询, 未命中的 hash 才回退磁力前缀 LIKE 全表扫
+	resynced += a.resyncMatchByHash(ctx, db, gidByHash, completedByGid)
+	return resynced, nil
+}
+
+// resyncTrackOne 处理单个任务: 返回 true 表示已注册追踪。内嵌在队列 RPC 结果里处理,
+// 不再逐 gid 调 TellStatus —— aria2 守护进程负载高时单次 RPC 可达分钟级, N+1 调用会把 resync 拖到数小时
+func (a *Aria2) resyncTrackOne(ctx context.Context, db *model.MovieDB, info *rpc.StatusInfo, completedByGid map[string]int64, gidByHash map[string][]string) bool {
+	gid := info.Gid
+	c, err := strconv.ParseInt(info.CompletedLength, 10, 64)
+	if err == nil {
+		completedByGid[gid] = c
+	}
+	a.mtx.Lock()
+	_, exists := a.downloadTask[gid]
+	a.mtx.Unlock()
+	if exists {
+		return false
+	}
+	var v *types.FeedVideo
+	for _, f := range info.Files {
+		for _, u := range f.URIs {
+			vv, err := db.FindFeedVideoByMagnet(ctx, u.URI)
+			if err == nil && vv != nil {
+				v = vv
+				break
+			}
+		}
+		if v != nil {
+			break
+		}
+	}
+	if v != nil {
+		a.mtx.Lock()
+		a.downloadTask[gid] = v
+		a.deadSeeds[gid] = &deadSeedRecord{lastCompleted: completedByGid[gid]}
+		a.mtx.Unlock()
+		log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复任务 gid=%s video=%s", gid, v.Name)
+		return true
+	}
+	if h := strings.ToLower(info.InfoHash); h != "" {
+		gidByHash[h] = append(gidByHash[h], gid)
+		return false
+	}
+	log.WithCtx(ctx).Infof("ResyncDownloadTasks: gid=%s 无 URI 也无 infoHash, 跳过(手动添加的任务)", gid)
+	return false
+}
+
+// resyncTrackWaiting 分页遍历等待队列并逐个追踪, 返回恢复数
+func (a *Aria2) resyncTrackWaiting(ctx context.Context, db *model.MovieDB, completedByGid map[string]int64, gidByHash map[string][]string) (int, error) {
+	resynced := 0
 	for offset := 0; ; offset += 1000 {
 		waiting, err := a.aria2Client.TellWaiting(offset, 1000, "gid", "infoHash", "files", "completedLength")
 		if err != nil {
 			return 0, fmt.Errorf("TellWaiting err:%w", err)
 		}
 		for i := range waiting {
-			if track(&waiting[i]) {
+			if a.resyncTrackOne(ctx, db, &waiting[i], completedByGid, gidByHash) {
 				resynced++
 			}
 		}
@@ -618,41 +530,157 @@ func (a *Aria2) ResyncDownloadTasks(ctx context.Context) (int, error) {
 			break
 		}
 	}
+	return resynced, nil
+}
 
-	// 批量 infoHash 匹配: 主路径走 btih 列索引查询, 未命中的 hash 才回退磁力前缀 LIKE 全表扫
-	if len(gidByHash) > 0 {
-		hashes := make([]string, 0, len(gidByHash))
-		for h := range gidByHash {
-			hashes = append(hashes, h)
+// resyncMatchByHash 批量 infoHash 匹配, 返回恢复的任务数
+func (a *Aria2) resyncMatchByHash(ctx context.Context, db *model.MovieDB, gidByHash map[string][]string, completedByGid map[string]int64) int {
+	if len(gidByHash) == 0 {
+		return 0
+	}
+	resynced := 0
+	hashes := make([]string, 0, len(gidByHash))
+	for h := range gidByHash {
+		hashes = append(hashes, h)
+	}
+	videos, err := db.FindFeedVideosByBTihs(ctx, hashes)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("ResyncDownloadTasks: infoHash 批量查询失败: %v", err)
+		videos = nil
+	}
+	for _, v := range videos {
+		h := types.BTihFromMagnet(v.Magnet)
+		gs, ok := gidByHash[h]
+		if !ok {
+			continue
 		}
-		videos, err := db.FindFeedVideosByBTihs(ctx, hashes)
-		if err != nil {
-			log.WithCtx(ctx).Errorf("ResyncDownloadTasks: infoHash 批量查询失败: %v", err)
-		} else {
-			for _, v := range videos {
-				h := types.BTihFromMagnet(v.Magnet)
-				gs, ok := gidByHash[h]
-				if !ok {
-					continue
-				}
-				delete(gidByHash, h)
-				for _, gid := range gs {
-					a.mtx.Lock()
-					a.downloadTask[gid] = v
-					a.deadSeeds[gid] = &deadSeedRecord{lastCompleted: completedByGid[gid]}
-					a.mtx.Unlock()
-					resynced++
-					log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复任务(infoHash) gid=%s video=%s", gid, v.Name)
-				}
-			}
-		}
-		for h, gs := range gidByHash {
-			for _, gid := range gs {
-				log.WithCtx(ctx).Infof("ResyncDownloadTasks: gid=%s (infoHash=%s) 无匹配的 feed 任务, 跳过", gid, h)
-			}
+		delete(gidByHash, h)
+		for _, gid := range gs {
+			a.mtx.Lock()
+			a.downloadTask[gid] = v
+			a.deadSeeds[gid] = &deadSeedRecord{lastCompleted: completedByGid[gid]}
+			a.mtx.Unlock()
+			resynced++
+			log.WithCtx(ctx).Infof("ResyncDownloadTasks: 恢复任务(infoHash) gid=%s video=%s", gid, v.Name)
 		}
 	}
-	return resynced, nil
+	for h, gs := range gidByHash {
+		for _, gid := range gs {
+			log.WithCtx(ctx).Infof("ResyncDownloadTasks: gid=%s (infoHash=%s) 无匹配的 feed 任务, 跳过", gid, h)
+		}
+	}
+	return resynced
+}
+
+// scanDeadSeedOnce 对单个追踪任务做一轮死种判定(含暂停/删除处置)
+func (a *Aria2) scanDeadSeedOnce(ctx context.Context, gid string, video *types.FeedVideo) {
+	info, err := a.aria2Client.TellStatus(gid, "status", "numSeeders", "connections", "completedLength", "totalLength")
+	if err != nil {
+		if strings.Contains(err.Error(), "is not found") {
+			// 任务已被外部删除, 从追踪表摘除, 不再参与后续扫描
+			a.mtx.Lock()
+			delete(a.downloadTask, gid)
+			delete(a.deadSeeds, gid)
+			a.mtx.Unlock()
+			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 任务已被外部删除, 停止追踪 (原始错误: %v)", gid, video.Name, err)
+		} else {
+			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s TellStatus 失败: %v, 本轮跳过", gid, video.Name, err)
+		}
+		return
+	}
+	numSeeders, _ := strconv.Atoi(info.NumSeeders)
+	connections, _ := strconv.Atoi(info.Connections)
+	completed, _ := strconv.ParseInt(info.CompletedLength, 10, 64)
+	total, _ := strconv.ParseInt(info.TotalLength, 10, 64)
+
+	a.mtx.Lock()
+	rec := a.deadSeeds[gid]
+	if rec == nil {
+		rec = &deadSeedRecord{lastCompleted: completed}
+		a.deadSeeds[gid] = rec
+	}
+	progressChanged := rec.lastCompleted != completed
+	rec.lastCompleted = completed
+	wasPaused := rec.paused
+	a.mtx.Unlock()
+
+	log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s status=%s numSeeders=%d connections=%d completed=%d/%d progressChanged=%v",
+		gid, video.Name, info.Status, numSeeders, connections, completed, total, progressChanged)
+
+	// waiting 任务还没轮到下载(活动位被占), 不是死种, 等它 active 后再判
+	if info.Status == "waiting" {
+		log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 等待队列中, 跳过判定", gid, video.Name)
+		return
+	}
+	// 人工暂停的任务不由死种扫描接管
+	if info.Status == "paused" && !wasPaused {
+		log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 人工暂停, 跳过判定", gid, video.Name)
+		return
+	}
+	// complete/error 等终态任务 Subscribe 循环会处理通知, 这里不重复判定
+	if info.Status != "active" && !(info.Status == "paused" && wasPaused) {
+		log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 状态 %s 不参与死种判定", gid, video.Name, info.Status)
+		return
+	}
+
+	isDead := numSeeders == 0 && connections == 0 && !progressChanged
+	if !isDead {
+		if rec.consecutiveDead > 0 {
+			reason := "出现 seeder 或 peer 连接"
+			if progressChanged {
+				reason = "进度有增长"
+			}
+			log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 死种状态解除(%s), 连续计数 %d 清零", gid, video.Name, reason, rec.consecutiveDead)
+		}
+		a.mtx.Lock()
+		rec.consecutiveDead = 0
+		rec.paused = false
+		a.mtx.Unlock()
+		return
+	}
+
+	a.mtx.Lock()
+	rec.consecutiveDead++
+	count := rec.consecutiveDead
+	a.mtx.Unlock()
+
+	// 每次判定死种都单独打一行, 带连续次数, 便于 grep "判定死种" 排查
+	log.WithCtx(ctx).Infof("ScanDeadSeeds: gid=%s name=%s 判定死种, 连续第 %d 次 (numSeeders=%d connections=%d completed=%d 无增长)", gid, video.Name, count, numSeeders, connections, completed)
+
+	a.actOnDeadSeedCount(ctx, gid, video, rec, count, completed)
+}
+
+// actOnDeadSeedCount 按连续死种次数处置: 3 次暂停, 4 次起无进度则删除释放活动位
+func (a *Aria2) actOnDeadSeedCount(ctx context.Context, gid string, video *types.FeedVideo, rec *deadSeedRecord, count int, completed int64) {
+	switch {
+	case count == 3:
+		log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 连续 %d 次判定死种, 执行暂停", gid, video.Name, count)
+		_, err := a.aria2Client.Pause(gid)
+		if err != nil {
+			log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 暂停失败: %v", gid, video.Name, err)
+		} else {
+			a.mtx.Lock()
+			rec.paused = true
+			a.mtx.Unlock()
+			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 已暂停, 等待下轮确认", gid, video.Name)
+		}
+	case count >= 4:
+		if completed == 0 {
+			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 第 %d 次判定死种且从未有下载进度(completed=0), 执行删除释放活动位", gid, video.Name, count)
+			_, err := a.aria2Client.Remove(gid)
+			if err != nil {
+				log.WithCtx(ctx).Errorf("ScanDeadSeeds: gid=%s name=%s 删除失败: %v", gid, video.Name, err)
+			} else {
+				a.mtx.Lock()
+				delete(a.downloadTask, gid)
+				delete(a.deadSeeds, gid)
+				a.mtx.Unlock()
+				log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 已删除", gid, video.Name)
+			}
+		} else {
+			log.WithCtx(ctx).Warnf("ScanDeadSeeds: gid=%s name=%s 第 %d 次判定死种但有进度记录(completed=%d), 保持暂停待人工处理", gid, video.Name, count, completed)
+		}
+	}
 }
 
 // updateSeasonInfo 把已下载的单集在 TMDBVideo.SeasonInfo 里标记为 download(尽力而为的附属操作)

@@ -16,13 +16,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//nolint:tagliatelle
 type downloader struct {
 	Scheduling string `json:"Scheduling" yaml:"Scheduling" validate:"cron"`
 	Aria2Label string `json:"Aria2Label" yaml:"Aria2Label" validate:"required"`
 }
 
-//nolint:tagliatelle
 type global struct {
 	LogLevel  string `json:"LogLevel" yaml:"LogLevel" validate:"required,oneof=debug info warn error panic fatal"`
 	LogFile   string `json:"LogFile" yaml:"LogFile" validate:"omitempty"`
@@ -32,7 +30,6 @@ type global struct {
 	ProxyURL  string `json:"ProxyUrl" yaml:"ProxyUrl" validate:"omitempty,url"`
 }
 
-//nolint:tagliatelle
 type aria2 struct {
 	URL   string `json:"URL" yaml:"Url" validate:"required,http_url"`
 	Token string `json:"Token" yaml:"Token" validate:"required"`
@@ -45,13 +42,11 @@ type llm struct {
 	Model   string `json:"Model,omitempty" yaml:"Model" validate:"required"`
 }
 
-//nolint:tagliatelle
 type tg struct {
 	BotToken string `json:"BotToken" yaml:"BotToken" validate:"required"`
 	TgIDs    []int  `json:"TgIDs" yaml:"TgIDs" validate:"required"`
 }
 
-//nolint:tagliatelle
 type mysql struct {
 	Host     string `json:"Host" yaml:"Host" validate:"required"`
 	Port     int    `json:"Port" yaml:"Port" validate:"gte=0,lte=65535"`
@@ -60,13 +55,11 @@ type mysql struct {
 	Password string `json:"Password" yaml:"Password" validate:"required"`
 }
 
-//nolint:tagliatelle
 type BaseRT struct {
 	types.BaseFeed `mapstructure:",squash" yaml:",inline"`
 	ResourceType   types.VideoType `json:"ResourceType" yaml:"ResourceType" validate:"required,oneof=movie tv"`
 }
 
-//nolint:tagliatelle
 type config struct {
 	MySQL        *mysql   `json:"MySQL" yaml:"MySQL" validate:"required"`
 	ExcludeWords []string `json:"ExcludeWords" yaml:"ExcludeWords" validate:"required"`
@@ -95,7 +88,6 @@ type config struct {
 	} `json:"tmdb" yaml:"tmdb"`
 }
 
-//nolint:gochecknoglobals
 var (
 	// configPtr 原子指针，保证配置热更新时其他 goroutine 的读取是安全的
 	configPtr atomic.Pointer[config]
@@ -106,6 +98,8 @@ var (
 
 // Config 返回当前配置（线程安全）
 // 在 InitConfig 之前调用会 panic, 避免深层解引用 nil 难以排查
+//
+//nolint:revive // unexported-return: config 结构体刻意保持私有, 只暴露 Config() 访问器
 func Config() *config {
 	cfg := configPtr.Load()
 	if cfg == nil {
@@ -197,15 +191,15 @@ func initLogger(cfg *config) {
 func ValidateConfig(s any) error {
 	err := validate.Struct(s)
 	if err != nil {
-		//nolint:errorlint
+		//nolint:errorlint // 哨兵类型判断: InvalidValidationError 是 validator 内部错误, 需单独识别
 		if _, ok := err.(*validator.InvalidValidationError); ok {
-			//nolint:wrapcheck
+			//nolint:wrapcheck // 同上, validator 自身错误而非被包装错误, 原样返回
 			return err
 		}
-		//nolint:errorlint,forcetypeassert
+		//nolint:errorlint,forcetypeassert // validate.Struct 失败时必返回 ValidationErrors, 断言安全
 		for _, err := range err.(validator.ValidationErrors) {
-			//nolint:err113
-			return fmt.Errorf("配置项: %s 条件: %s %v 当前值: %#v\n", err.StructField(), err.Tag(), err.Param(), err.Value())
+			//nolint:err113 // 动态消息含字段/条件/当前值, 是配置诊断信息
+			return fmt.Errorf("配置项: %s 条件: %s %v 当前值: %#v", err.StructField(), err.Tag(), err.Param(), err.Value())
 		}
 	}
 	return nil

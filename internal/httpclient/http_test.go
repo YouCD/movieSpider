@@ -14,6 +14,6 @@ func init() {
 	config.InitConfig("../../config.local.yaml")
 }
 
-func TestNewIpProxyPoolHTTPClient(t *testing.T) {
+func TestNewIpProxyPoolHTTPClient(_ *testing.T) {
 	NewProxyHTTPClient(context.Background())
 }

@@ -157,65 +157,9 @@ func (t *TGBot) buildNotifyMessage(ctx context.Context, v *types.DownloadNotifyV
 	var rowData *types.RowData
 	switch {
 	case v.TMDBVideo != nil:
-		{
-			video := v.TMDBVideo
-			var names []string
-			err := json.Unmarshal([]byte(video.Names), &names)
-			if err != nil || len(names) == 0 {
-				log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析片名失败: %v, names: %s", err, video.Names)
-			} else {
-				msg.Name = html.EscapeString(names[0])
-			}
-			msg.ImdbID = video.ImdbID
-			msg.DatePublished = video.DatePublished
-			rd := types.RowData{}
-			err = json.Unmarshal([]byte(video.RowData), &rd)
-			if err != nil {
-				log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析 RowData 失败: %v, imdb_id: %s", err, video.ImdbID)
-			} else {
-				rowData = &rd
-				msg.Description = html.EscapeString(rd.Overview)
-				for _, g := range rd.Genres {
-					msg.Genre = append(msg.Genre, g.Name)
-				}
-				for _, c := range rd.Credits.Crew {
-					if c.Job == "Director" {
-						msg.Director = append(msg.Director, c.Name)
-					}
-				}
-				for _, c := range rd.Credits.Cast {
-					if len(msg.Actor) < 5 {
-						msg.Actor = append(msg.Actor, c.Name)
-					}
-				}
-			}
-		}
+		rowData = t.fillTMDBVideoMsg(ctx, msg, v.TMDBVideo)
 	case v.FeedVideo != nil:
-		msg.Name = html.EscapeString(v.FeedVideo.Name)
-		msg.ImdbID = v.FeedVideo.ImdbID
-		// 反查 TMDB 补充元数据; 失败(ImdbID 为空或无对应行)时降级为纯 feed 信息
-		if v.FeedVideo.ImdbID != "" {
-			video, err := model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, v.FeedVideo.ImdbID)
-			if err == nil && video != nil {
-				var names []string
-				err = json.Unmarshal([]byte(video.Names), &names)
-				if err == nil && len(names) > 0 {
-					msg.Name = html.EscapeString(names[0])
-				}
-				msg.DatePublished = video.DatePublished
-				rd := types.RowData{}
-				err = json.Unmarshal([]byte(video.RowData), &rd)
-				if err == nil {
-					rowData = &rd
-					msg.Description = html.EscapeString(rd.Overview)
-					for _, g := range rd.Genres {
-						msg.Genre = append(msg.Genre, g.Name)
-					}
-				}
-			} else if err != nil {
-				log.WithCtx(ctx).Warnf("buildNotifyMessage: 反查 TMDB 失败, 降级为纯 feed 通知: %v, imdb_id: %s", err, v.FeedVideo.ImdbID)
-			}
-		}
+		rowData = t.fillFeedVideoMsg(ctx, msg, v.FeedVideo)
 	default:
 		return nil, "", ErrNotifyVideoEmpty
 	}
@@ -227,6 +171,71 @@ func (t *TGBot) buildNotifyMessage(ctx context.Context, v *types.DownloadNotifyV
 		imageURL = tmdbImageURL(rowData)
 	}
 	return msg, imageURL, nil
+}
+
+// fillTMDBVideoMsg 从 TMDB 元数据填充消息字段(下载完成通知的主路径)
+func (t *TGBot) fillTMDBVideoMsg(ctx context.Context, msg *msgType, video *types.TMDBVideo) *types.RowData {
+	var names []string
+	err := json.Unmarshal([]byte(video.Names), &names)
+	if err != nil || len(names) == 0 {
+		log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析片名失败: %v, names: %s", err, video.Names)
+	} else {
+		msg.Name = html.EscapeString(names[0])
+	}
+	msg.ImdbID = video.ImdbID
+	msg.DatePublished = video.DatePublished
+	rd := types.RowData{}
+	err = json.Unmarshal([]byte(video.RowData), &rd)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("buildNotifyMessage: 解析 RowData 失败: %v, imdb_id: %s", err, video.ImdbID)
+		return nil
+	}
+	msg.Description = html.EscapeString(rd.Overview)
+	for _, g := range rd.Genres {
+		msg.Genre = append(msg.Genre, g.Name)
+	}
+	for _, c := range rd.Credits.Crew {
+		if c.Job == "Director" {
+			msg.Director = append(msg.Director, c.Name)
+		}
+	}
+	for _, c := range rd.Credits.Cast {
+		if len(msg.Actor) < 5 {
+			msg.Actor = append(msg.Actor, c.Name)
+		}
+	}
+	return &rd
+}
+
+// fillFeedVideoMsg 用 feed 信息填消息, 再反查 TMDB 补充元数据; 失败时降级为纯 feed 信息
+func (t *TGBot) fillFeedVideoMsg(ctx context.Context, msg *msgType, fv *types.FeedVideo) *types.RowData {
+	msg.Name = html.EscapeString(fv.Name)
+	msg.ImdbID = fv.ImdbID
+	if fv.ImdbID == "" {
+		return nil
+	}
+	video, err := model.NewMovieDB().FetchOneTMDBVideoByImdbID(ctx, fv.ImdbID)
+	if err != nil {
+		log.WithCtx(ctx).Warnf("buildNotifyMessage: 反查 TMDB 失败, 降级为纯 feed 通知: %v, imdb_id: %s", err, fv.ImdbID)
+		return nil
+	}
+	if video == nil {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(video.Names), &names); err == nil && len(names) > 0 {
+		msg.Name = html.EscapeString(names[0])
+	}
+	msg.DatePublished = video.DatePublished
+	rd := types.RowData{}
+	if err := json.Unmarshal([]byte(video.RowData), &rd); err != nil {
+		return nil
+	}
+	msg.Description = html.EscapeString(rd.Overview)
+	for _, g := range rd.Genres {
+		msg.Genre = append(msg.Genre, g.Name)
+	}
+	return &rd
 }
 
 // SendDatePublishedOrDownloadMsg 发送电影上映消息或下载通知。

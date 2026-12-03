@@ -21,14 +21,12 @@ type Uindex struct {
 func NewUindex(scheduling string, resourceType types.VideoType, siteURL string, useIPProxy bool) Feeder {
 	parse, _ := url.Parse(siteURL)
 	return &Uindex{
-		BaseFeeder: BaseFeeder{
-			BaseFeed: types.BaseFeed{
-				Scheduling: scheduling,
-				Url:        siteURL,
-				UseIPProxy: useIPProxy,
-			},
-			web: "Uindex",
+		BaseFeed: types.BaseFeed{
+			Scheduling: scheduling,
+			Url:        siteURL,
+			UseIPProxy: useIPProxy,
 		},
+		web:     "Uindex",
 		webHost: fmt.Sprintf("%s://%s", parse.Scheme, parse.Host),
 		typ:     resourceType,
 	}

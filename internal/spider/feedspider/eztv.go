@@ -39,7 +39,7 @@ func (f *Eztv) Crawler(ctx context.Context) (videos []*types.FeedVideoBase, err 
 		fVideo.TorrentName = v.Title
 		fVideo.TorrentURL = v.Link
 		fVideo.Magnet = v.Extensions["torrent"]["magnetURI"][0].Value
-		//nolint:errchkjson
+		//nolint:errchkjson // RowData 仅诊断用途, marshal 失败留空可接受
 		bytes, _ := json.Marshal(v)
 		fVideo.Type = strings.ToLower(v.Categories[0])
 		fVideo.RowData = sql.NullString{String: string(bytes)}

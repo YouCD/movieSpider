@@ -22,7 +22,6 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-//nolint:gochecknoglobals
 var (
 	tgBotClient *TGBot
 	tgBotMtx    sync.Mutex
@@ -193,7 +192,7 @@ func (t *TGBot) sendWithBot(ctx context.Context, what string, sendFn func(b *bot
 }
 
 // handleReportDownloadHandler 处理下载报告命令
-func (t *TGBot) handleReportDownloadHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+func (t *TGBot) handleReportDownloadHandler(ctx context.Context, _ *bot.Bot, update *models.Update) {
 	if update.Message == nil {
 		return
 	}
@@ -225,7 +224,7 @@ func (t *TGBot) handleReportDownloadHandler(ctx context.Context, b *bot.Bot, upd
 }
 
 // handleReportFeedVideosHandler 处理 Feed 视频报告命令
-func (t *TGBot) handleReportFeedVideosHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+func (t *TGBot) handleReportFeedVideosHandler(ctx context.Context, _ *bot.Bot, update *models.Update) {
 	if update.Message == nil {
 		return
 	}
@@ -243,7 +242,7 @@ func (t *TGBot) handleReportFeedVideosHandler(ctx context.Context, b *bot.Bot, u
 }
 
 // handleMovieDownloadHandler 处理电影下载命令
-func (t *TGBot) handleMovieDownloadHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+func (t *TGBot) handleMovieDownloadHandler(ctx context.Context, _ *bot.Bot, update *models.Update) {
 	if update.Message == nil {
 		return
 	}

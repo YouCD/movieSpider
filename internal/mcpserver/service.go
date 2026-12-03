@@ -268,10 +268,8 @@ func (s *MovieService) DownloadByMagnet(ctx context.Context, magnet string) (res
 
 	// 创建一个虚拟的视频对象用于下载
 	video := &types.FeedVideo{
-		Name: "磁力链接下载",
-		FeedVideoBase: types.FeedVideoBase{
-			Magnet: magnet,
-		},
+		Name:   "磁力链接下载",
+		Magnet: magnet,
 	}
 
 	// 开始下载 (aria2 RPC 失败属于系统错误, 返回 Go error)

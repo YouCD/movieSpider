@@ -1,13 +1,21 @@
 version: "2"
+
 run:
   concurrency: 4
-  tests: false
+  timeout: 5m # [改] 显式兜底, default: all 在大仓库上耗时不可控
+  tests: true # [改] 原 false: 测试代码零覆盖, 且让一批测试类 linter 变成摆设
+
 linters:
+  # 注意: default: all 会在升级 golangci-lint 时自动引入新 linter.
+  # CI 请 pin 死版本; 升级前跑 `golangci-lint config verify` + `golangci-lint help linters`.
+  # 新旧名双写(wsl/wsl_v5 等)只在旧名仍作为 deprecated alias 注册时有效,
+  # 一旦旧名被彻底移除会报 unknown linter, 届时删掉对应行即可.
   default: all
   disable:
     - contextcheck # 全局单例构造器(NewMovieDB/NewAria2 等)传 ctx 无实际意义, 查询层已用 WithContext 传递 ctx
     - cyclop
     - depguard
+    - embeddedstructfieldcheck
     - exhaustive
     - exhaustruct
     - exhaustruct_v5 # exhaustruct 的继任者, 大部分命中是外部库结构体(tg bot/http.Client/gorm.Config)的可选字段
@@ -18,83 +26,138 @@ linters:
     - goconst
     - godot
     - godox
-    - gosmopolitan
     - gomodguard # 已被 gomodguard_v2 取代的废弃 linter
     - gomodguard_v2 # 未定义模块白/黑名单策略, 无检查价值
+    - gosmopolitan
     - inamedparam
     - ireturn
     - lll
     - mnd
     - nestif
-    - noinlineerr # 纯风格建议(拆 if err := f(); err != nil), 两种写法都是惯用 Go, 且每次只报部分命中, 修一处冒一处
     - nlreturn
+    - noinlineerr # 纯风格建议(拆 if err := f(); err != nil), 两种写法都是惯用 Go
     - nonamedreturns
+    - paralleltest # [改] 新增: 打开 tests 后才会命中, 不强制到处 t.Parallel()
     - tagliatelle # json tag 由外部 API(TMDB snake_case)和既有 DB JSON 契约决定, 不能按 Go 命名规范重命名
     - tagalign
+    - testpackage # [改] 新增: 不强制 _test 外部测试包, 内部符号需要直接访问
     - varnamelen
     - wsl
     - wsl_v5
-    - embeddedstructfieldcheck
+
   settings:
+    # [改] 去掉 std-error-handling / legacy preset 后, 用显式白名单精确放过"注定不会出错"的调用,
+    #      而不是让 preset 把 .*Close / .*Flush / print* 整类豁免掉.
+    errcheck:
+      check-type-assertions: false # 已由 forcetypeassert 覆盖, 避免重复报
+      check-blank: false # 想抓 `_ = f()` 吞错就改 true
+      exclude-functions:
+        - fmt.Print
+        - fmt.Printf
+        - fmt.Println
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (*bytes.Buffer).Write
+        - (*bytes.Buffer).WriteString
+        - (*strings.Builder).Write
+        - (*strings.Builder).WriteString
+        - os.Setenv
+        - os.Unsetenv
+        # 故意不排除 Close: 写路径(下载/落盘)的 Close 错误必须处理.
+        # 读路径的 defer 用 `defer func() { _ = f.Close() }()` 或定点 //nolint:errcheck // 只读
+
     gocognit:
-      min-complexity: 60
+      min-complexity: 40 # [改] 60 → 40; cyclop/funlen/nestif 全关后这是唯一的复杂度门禁
+
+    gosec:
+      excludes:
+        - G101 # 硬编码凭据误报多(const token/apiKey 命名); 建议 CI 另挂 gitleaks 兜底
+        - G104 # [改] 新增: 与 errcheck 重复报同一件事
+        - G306 # 媒体/下载文件 0644 是业务需要
+        # - G112 # [改] 移除: 只对 http.Server 生效, 没有 server 就不会命中; 有则应修而非关
+        # - G115 # 如 int→int32 转换命中过多, 再决定是否放开
+      severity: low
+      confidence: low
+
+    # [改] 新增: 让 nolint 保持"具体 linter + 理由"的纪律, 与本文件风格一致
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+
+    # [改] 关键修复: 显式给出 rules 会覆盖 revive 默认规则集(不是合并).
+    #      原配置只有一条 disabled 的 var-naming ⇒ revive 实际生效 0 条规则.
+    #      下面列出 revive 默认集(去掉 var-naming 与注释类规则), 命中太多可逐条注释掉.
     revive:
       rules:
         - name: var-naming
-          disabled: true
-    gosec:
-      excludes:
-        - G101
-        - G112
-        - G306
-      severity: low
-      confidence: low
+          disabled: true # 保持原意: 不查 Id/Url 这类 initialism 与下划线命名
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        # exported / package-comments 不启用: 与关闭 godot、保留 comments preset 的取舍一致
+
+    # [改] 关键修复: checks 是"完全替换"默认集合, 原白名单丢掉了
+    #      SA1*(正则/printf/nil ctx/deprecated)、SA4*(SA4006 赋值未使用等)、SA9*、大半 S、全部 ST.
+    #      改为 all + 排除, 且排除项必须放在后面(后者覆盖前者).
     staticcheck:
       checks:
-        - -SA2002
-        - -ST1003
-        - S1002
-        - S1004
-        - S1007
-        - S1009
-        - S1010
-        - S1012
-        - S1019
-        - S1020
-        - S1021
-        - S1024
-        - S1030
-        - SA2*
-        - SA3*
-        - SA4009
-        - SA5*
-        - SA6000
-        - SA6001
-        - SA6005
+        - all
+        - -ST1000 # 包注释
+        - -ST1003 # 命名规范, 与 revive var-naming 关闭保持一致
+        - -ST1016 # 同一类型方法接收器名一致
+        - -ST1020 # 注释形式
+        - -ST1021
+        - -ST1022
+        - -QF* # 不想吃 quickfix 重构建议; 想看就删掉这行
+        # SA2002 不再排除: 打开 tests 后它是真 bug 检查(goroutine 里调 t.FailNow/SkipNow)
+
   exclusions:
     generated: lax
-    presets:
+    warn-unused: true # [改] 新增: 排除规则没命中任何 issue 时告警, 专治"写了但没生效"
+    presets: # [改] 去掉 legacy 与 std-error-handling(它们大范围豁免 errcheck/gosec)
       - comments
-      - common-false-positives
-      - legacy
-      - std-error-handling
-    paths:
-      - internal/dhtclient/*
-      - third_party$
-      - builtin$
-      - examples$
-    rules:
-      - linters:
-          - modernize
-        text: embedlit # 嵌入字段的带键字面量不允许省略类型(Go 语法限制), 该规则在此类结构体上是误报
+      - common-false-positives # 保留: 否则 gosec G204/G304 会在文件/命令密集的代码里刷屏
+    paths: # 正则匹配文件路径, 不是 glob
+      - ^internal/dhtclient/ # DHT 协议实现: gosec(G505/G401 sha1 是 BT/DHT 协议强制的哈希)、err113、funcorder 等 74 项存量, 整目录豁免
+    # [改] third_party/builtin/examples 三个 paths 排除已删: 目录不存在, warn-unused 一直告警.
+    #      _test.go 豁免规则同样已删: 当前测试代码零命中, 测试同样吃 default: all, 将来噪音多再定点加回.
+
+    # [改] 原 `text: embedlit` 大概率无效: text 匹配的是 issue 正文, 不是分析器名,
+    #      modernize 的诊断正文里不含 "embedlit". 先跑一次拿到真实文案再填正则:
+    # - linters: [modernize]
+    #   text: "<粘贴真实报错文案的片段>"
+    # 更推荐定点标注: //nolint:modernize // 嵌入字段的带键字面量不允许省略类型(Go 语法限制)
+
 formatters:
   enable:
     - gofmt
+    - goimports # [改] 新增: 只管 gofmt 的话 import 分组没人负责
+    # - gci      # 想严格控制 import 分组顺序就用 gci 替代 goimports(二者别同时开)
   exclusions:
     generated: lax
-    paths:
-      - internal/dhtclient/*
-      - third_party$
-      - builtin$
-      - examples$
+    # [改] paths 全删: 四个目录要么不存在要么零 issue, warn-unused 会一直告警
 
+issues:
+  max-issues-per-linter: 0 # [改] 默认 50 会截断
+  max-same-issues: 0 # [改] 默认 3 ——"每次只报部分命中, 修一处冒一处"就是它造成的
+  # 存量太多时先只卡新增改动, 逐步收敛:
+  # new-from-rev: origin/main

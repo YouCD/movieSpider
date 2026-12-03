@@ -17,7 +17,7 @@ func init() {
 	model.NewMovieDB()
 }
 
-func TestTGBot_SendDatePublishedMsg(t1 *testing.T) {
+func TestTGBot_SendDatePublishedMsg(_ *testing.T) {
 	t := NewTgBot(config.Config().TG.BotToken, config.Config().TG.TgIDs)
 	go t.StartBot(context.Background())
 	obj := &types.TMDBVideo{

@@ -26,11 +26,9 @@ type Torlock struct {
 
 func NewTorlock(scheduling string, resourceType types.VideoType, siteURL string, useIPProxy bool) Feeder {
 	return &Torlock{
-		typ: resourceType,
-		BaseFeeder: BaseFeeder{
-			web:      "torlock",
-			BaseFeed: types.BaseFeed{Url: siteURL, Scheduling: scheduling, UseIPProxy: useIPProxy},
-		},
+		typ:      resourceType,
+		web:      "torlock",
+		BaseFeed: types.BaseFeed{Url: siteURL, Scheduling: scheduling, UseIPProxy: useIPProxy},
 	}
 }
 
@@ -58,7 +56,7 @@ func (t *Torlock) Crawler(ctx context.Context) ([]*types.FeedVideoBase, error) {
 func (t *Torlock) parseFeedItems(items []*gofeed.Item) []*types.FeedVideoBase {
 	videos := make([]*types.FeedVideoBase, 0, len(items))
 	for _, v := range items {
-		//nolint:errchkjson
+		//nolint:errchkjson // RowData 仅诊断用途, marshal 失败留空可接受
 		jsonBytes, _ := json.Marshal(v)
 		videos = append(videos, &types.FeedVideoBase{
 			Web:         t.web,
@@ -130,7 +128,7 @@ func (t *Torlock) fetchMagnetDownLoad(ctx context.Context, videos []*types.FeedV
 
 	for _, video := range videos {
 		wg.Add(1)
-		//nolint:noctx
+		//nolint:noctx // goroutine 内复用外层 ctx, go 语句不接收 ctx
 		go func(v *types.FeedVideoBase) {
 			defer wg.Done()
 
@@ -147,7 +145,9 @@ func (t *Torlock) fetchMagnetDownLoad(ctx context.Context, videos []*types.FeedV
 
 				var buf buffer.Buffer
 				_, _ = io.Copy(&buf, resp.Body)
-				resp.Body.Close() // 立即关闭，而不是 defer
+				if err := resp.Body.Close(); err != nil { // 立即关闭，而不是 defer
+					log.WithCtx(ctx).Errorf("torlock 立即关闭 resp.Body 失败: %v", err)
+				}
 
 				doc, err := goquery.NewDocumentFromReader(bytes.NewReader(buf.Bytes()))
 				if err != nil {

@@ -20,15 +20,15 @@ func TestNewTheRarbg(t *testing.T) {
 			}
 			for _, video := range videos {
 				log.WithCtx(context.Background()).Infof("%#v", video)
-				//filterVideo, err := model.FilterVideo(video)
-				//if err != nil {
+				// filterVideo, err := model.FilterVideo(video)
+				// if err != nil {
 				//	if errors.Is(err, model.ErrFeedVideoExclude) {
 				//		log.WithCtx(context.Background()).Warnf("err: %s    %#v", err, video)
 				//		continue
 				//	}
 				//	continue
 				//}
-				//log.WithCtx(context.Background()).Infof("%#v", filterVideo)
+				// log.WithCtx(context.Background()).Infof("%#v", filterVideo)
 			}
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-//nolint:gochecknoglobals
 var (
 	Version   string
 	commitID  string
@@ -15,7 +14,6 @@ var (
 	buildUser string
 )
 
-//nolint:gochecknoglobals,forbidigo
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print the version info of " + Name,

@@ -151,7 +151,7 @@ func DownloadProgressHandler(service *MovieService) func(ctx context.Context, re
 
 // AllDownloadProgressHandler 获取所有下载任务进度工具处理函数
 func AllDownloadProgressHandler(service *MovieService) func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		// 获取所有下载进度
 		results, err := service.GetAllDownloadProgress(ctx)
 		if err != nil {
@@ -194,7 +194,7 @@ func RemoveDownloadHandler(service *MovieService) func(ctx context.Context, requ
 
 // PlayableTodayMovieTV 获取最近24小时内更新为可播放状态的电影或电视剧
 func PlayableTodayMovieTV(service *MovieService) func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		// 调用搜索服务
 		results, err := service.PlayableTodayMovieTV(ctx)
 		if err != nil {

@@ -56,7 +56,7 @@ func (m *MovieDB) GetFeedVideoTVByNames(ctx context.Context, names ...string) ([
 }
 
 var (
-	ErrMoviesNotFound = errors.New("Movies Not Found")
+	ErrMoviesNotFound = errors.New("movies not found")
 	ErrTVNotFound     = errors.New("TV Not Found")
 )
 
@@ -226,7 +226,7 @@ func (m *MovieDB) GetFeedVideoMovieByNames(ctx context.Context, names ...string)
 //	@return err
 func (m *MovieDB) CreatFeedVideo(ctx context.Context, video *types.FeedVideo) (err error) {
 	if video.Magnet == "" {
-		//nolint:err113
+		//nolint:err113 // 错误消息含视频结构, 便于排查上游数据问题
 		return fmt.Errorf("CreatFeedVideo Magnet is nill : %#v", video)
 	}
 	video.Timestamp = time.Now().Unix()

@@ -11,14 +11,12 @@ import (
 	"time"
 )
 
-//nolint:tagliatelle
 type BaseFeed struct {
 	Scheduling string `json:"Scheduling" yaml:"Scheduling" validate:"cron" `
 	Url        string `json:"Url" yaml:"Url" validate:"http_url" `
 	UseIPProxy bool   `json:"UseIPProxy,omitempty" yaml:"UseIPProxy,omitempty"`
 }
 
-//nolint:tagliatelle
 type FeedVideoBase struct {
 	TorrentName string         `gorm:"uniqueIndex:nt;column:torrent_name;type:varchar(255);comment:种子名;NOT NULL" json:"torrent_name"`
 	TorrentURL  string         `gorm:"column:torrent_url;type:longtext;comment:种子引用地址;NOT NULL" json:"torrent_url"`
@@ -30,7 +28,6 @@ type FeedVideoBase struct {
 	Web         string         `gorm:"column:web;type:varchar(255);comment:站点;NOT NULL" json:"web"`
 }
 
-//nolint:tagliatelle
 type FeedVideo struct {
 	FeedVideoBase
 	ID        int32  `gorm:"column:id;type:int(11);AUTO_INCREMENT;primary_key" json:"id"`
@@ -78,7 +75,6 @@ func (f *FeedVideo) Convert2DownloadHistory() *DownloadHistory {
 	downloadHistory.Type = f.Type
 	downloadHistory.ImdbID = f.ImdbID
 	downloadHistory.Name = f.Name
-	//nolint:exhaustive
 	switch f.VideoType() {
 	case VideoTypeTV:
 		// 这个匹配的是 SxxExx 的格式

@@ -14,7 +14,6 @@ import (
 	"github.com/mmcdole/gofeed"
 )
 
-//nolint:inamedparam
 type Feeder interface {
 	Scheduling() string
 	WebName() string
@@ -93,7 +92,7 @@ func (b *BaseFeeder) HTTPRequest(ctx context.Context, urlStr string) ([]byte, er
 			_ = resp.Body.Close()
 		}
 	}()
-	//nolint:wrapcheck
+	//nolint:wrapcheck // 调用方据错误内容决定是否重试, 保留原始错误
 	return io.ReadAll(resp.Body)
 }
 

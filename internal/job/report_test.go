@@ -10,6 +10,6 @@ func init() {
 	config.InitConfig("../../config.local.yaml")
 }
 
-func Test_reportAria2TaskStatistics(t *testing.T) {
+func Test_reportAria2TaskStatistics(_ *testing.T) {
 	reportAria2TaskStatistics()
 }

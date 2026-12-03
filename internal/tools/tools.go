@@ -28,7 +28,7 @@ func RemoveSpaceItem(a []string) (ret []string) {
 //	@param name
 //	@return bool
 //
-//nolint:dupword
+//nolint:dupword // godoc 模板固定格式, 单词重复非笔误
 func ExcludeVideo(name string, excludeWords []string) bool {
 	lowerTorrentName := strings.ToLower(name)
 	for _, word := range excludeWords {

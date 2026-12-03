@@ -106,7 +106,7 @@ func UpdateFeedVideoAndDownloadHistory(video *types.FeedVideo) {
 //	@return needDownloadFeedVideo  需要下载的资源
 //	@return needRecordFeedVideo 被压掉只记录的资源
 //
-//nolint:nakedret
+//nolint:nakedret // HandlerMovie/HandlerTV 各出口复用两个命名返回值
 func FilterVideosByResolution(movieOrTV types.VideoType, videos ...*types.FeedVideo) (needDownloadFeedVideo []*types.FeedVideo, needRecordFeedVideo []*types.FeedVideo) {
 	// 如果类型是电影
 	if movieOrTV == types.VideoTypeMovie {
